@@ -217,14 +217,16 @@ func validatePodSpec(s *PodSpec, path string, errs *ErrorList) {
 			case !IsDNS1123Subdomain(s.SecretRef.Name):
 				errs.invalid(sf+".secretRef.name", s.SecretRef.Name, "must be "+nameSubdomain)
 			}
-			if strings.Contains(s.Prefix, "=") {
-				errs.invalid(sf+".prefix", s.Prefix, "must not contain '='")
+			if strings.ContainsAny(s.Prefix, "=\x00") {
+				errs.invalid(sf+".prefix", s.Prefix, "must not contain '=' or NUL")
 			}
 		}
 		for j, e := range c.Env {
 			ef := fmt.Sprintf("%s.env[%d]", f, j)
 			if e.Name == "" {
 				errs.required(ef + ".name")
+			} else if strings.ContainsAny(e.Name, "=\x00") {
+				errs.invalid(ef+".name", e.Name, "must not contain '=' or NUL")
 			}
 			if e.ValueFrom != nil {
 				validateEnvSource(ef+".valueFrom", e, errs)
@@ -541,8 +543,9 @@ func ValidateSecret(s *Secret) ErrorList {
 	return errs
 }
 
+// ValidateSecretUpdate checks update-only Secret invariants; Validate runs before it.
 func ValidateSecretUpdate(s, old *Secret) ErrorList {
-	errs := ValidateSecret(s)
+	var errs ErrorList
 	if s.SecretType != old.SecretType {
 		errs.forbidden("type", "field is immutable")
 	}

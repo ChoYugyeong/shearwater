@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"shearwater/internal/apis"
 	"shearwater/internal/objects"
@@ -527,5 +528,86 @@ func TestOperationRecordContainsNoTokenAndResultNoEnvironment(t *testing.T) {
 	}
 	if len(got.Facts) == 0 || len(got.Unknown) == 0 {
 		t.Fatal(fmt.Sprint(got))
+	}
+}
+
+func TestBoundedAndDiagnosePreserveUTF8AndShowWaitingReasons(t *testing.T) {
+	korean := strings.Repeat("가나다라마바사", 40) // 840 UTF-8 bytes
+	b := bounded(korean)
+	if !utf8.ValidString(b) || !strings.HasSuffix(b, "...") || len(b) > 403 {
+		t.Fatalf("bounded broke UTF-8 or length: valid=%v len=%d %q", utf8.ValidString(b), len(b), b)
+	}
+
+	f := newFixture(t)
+	f.deploy()
+	r := f.stored()
+	f.write(func(tx *store.Tx) error {
+		d, _, e := current(tx, r)
+		if e != nil {
+			return e
+		}
+		truth := true
+		rs := &apis.ReplicaSet{
+			Metadata: apis.ObjectMeta{
+				Name: "web-rs", Namespace: "default",
+				OwnerReferences: []apis.OwnerReference{{Kind: "Deployment", Name: "web", UID: d.Metadata.UID, Controller: &truth}},
+			},
+			Spec: apis.ReplicaSetSpec{Replicas: d.Spec.Replicas, Selector: d.Spec.Selector, Template: d.Spec.Template},
+		}
+		rres := apis.Lookup("apps", "v1", "replicasets")
+		objects.Stamp(rres, rs)
+		if _, e = tx.Create(objects.Put(rres, rs)); e != nil {
+			return e
+		}
+		pres := apis.Lookup("", "v1", "pods")
+		p1 := &apis.Pod{
+			Metadata: apis.ObjectMeta{
+				Name: "web-pending", Namespace: "default",
+				OwnerReferences: []apis.OwnerReference{{Kind: "ReplicaSet", Name: rs.Metadata.Name, UID: rs.Metadata.UID, Controller: &truth}},
+			},
+			Spec: d.Spec.Template.Spec,
+		}
+		objects.Stamp(pres, p1)
+		p1.Status = apis.PodStatus{Phase: "Pending"}
+		if _, e = tx.Create(objects.Put(pres, p1)); e != nil {
+			return e
+		}
+		p2 := &apis.Pod{
+			Metadata: apis.ObjectMeta{
+				Name: "web-secret-err", Namespace: "default",
+				OwnerReferences: []apis.OwnerReference{{Kind: "ReplicaSet", Name: rs.Metadata.Name, UID: rs.Metadata.UID, Controller: &truth}},
+			},
+			Spec: d.Spec.Template.Spec,
+		}
+		objects.Stamp(pres, p2)
+		p2.Status = apis.PodStatus{
+			Phase: "Pending",
+			ContainerStatuses: []apis.ContainerStatus{{
+				Name: "app",
+				State: apis.ContainerState{Waiting: &apis.ContainerStateWaiting{
+					Reason:  "CreateContainerConfigError",
+					Message: "secret \"db\" not found\n" + strings.Repeat("한글", 50),
+				}},
+			}},
+		}
+		_, e = tx.Create(objects.Put(pres, p2))
+		return e
+	})
+
+	diag := f.call(false, Request{Action: "diagnose"})
+	for _, fact := range diag.Facts {
+		if strings.ContainsAny(fact, "\r\n") || !utf8.ValidString(fact) {
+			t.Fatalf("invalid diagnostic fact: %q", fact)
+		}
+	}
+	joined := strings.Join(diag.Facts, "\n")
+	if !strings.Contains(joined, `Pod web-pending: phase="Pending"`) {
+		t.Fatalf("missing pending pod fact: %s", joined)
+	}
+	if !strings.Contains(joined, `CreateContainerConfigError: secret \"db\" not found`) {
+		t.Fatalf("missing waiting message in diagnose facts: %s", joined)
+	}
+	if !utf8.ValidString(joined) {
+		t.Fatalf("diagnose facts produced invalid UTF-8: %q", joined)
 	}
 }

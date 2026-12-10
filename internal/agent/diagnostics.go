@@ -31,6 +31,8 @@ func CompactObject(object apis.Object) string {
 		return inspectNodeState(*o)
 	case *apis.Namespace:
 		return inspectValue(o.Status.Phase)
+	case *apis.Secret:
+		return fmt.Sprintf("type=%s keys=%d", inspectValue(o.SecretType), len(o.Data))
 	case *apis.Event:
 		return fmt.Sprintf("%s %s count=%d", inspectValue(o.EventType), inspectValue(o.Reason), o.Count)
 	case *apis.EndpointSlice:
@@ -74,7 +76,7 @@ func PodFindings(p *apis.Pod) []Finding {
 			case "CrashLoopBackOff":
 				next = "Read the exit code and current/previous logs. Check the application's command and configuration; exit 137 alone does not prove an out-of-memory kill."
 			case "CreateContainerConfigError":
-				next = "Check volume host paths/types, mounts and container settings against the reported error."
+				next = "Check volume host paths/types, mounts, Secret references and container settings against the reported error."
 			case "CreatePodSandboxError":
 				// Sandbox preparation includes both volumes and networking. A
 				// wrong hostPath type fails here before a container is created;

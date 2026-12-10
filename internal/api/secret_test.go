@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,19 @@ func TestSecretValidationAndImmutability(t *testing.T) {
 	if r.code != 422 || !strings.Contains(r.raw, "type") {
 		t.Fatalf("type must be immutable: %d %s", r.code, r.raw)
 	}
+	// Invalid update must not emit duplicate FieldError causes.
+	r = c.do("PATCH", "/api/v1/namespaces/default/secrets/typed", `{"stringData":{"bad key":"x"}}`, "Content-Type", "application/merge-patch+json")
+	if r.code != 422 {
+		t.Fatalf("expected 422 for invalid secret patch, got %d %s", r.code, r.raw)
+	}
+	var st struct {
+		Details struct {
+			Causes []any `json:"causes"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(r.raw), &st); err != nil || len(st.Details.Causes) != 1 {
+		t.Fatalf("expected exactly 1 cause on invalid secret update, got %d (%s): %v", len(st.Details.Causes), r.raw, err)
+	}
 }
 
 func TestPodEnvAcceptsOnlySecretSources(t *testing.T) {
@@ -59,6 +73,9 @@ func TestPodEnvAcceptsOnlySecretSources(t *testing.T) {
 		{`"env":[{"name":"A","valueFrom":{"fieldRef":{"fieldPath":"metadata.name"}}}]`, "fieldRef"},
 		{`"env":[{"name":"A","value":"v","valueFrom":{"secretKeyRef":{"name":"db","key":"k"}}}]`, "may not be specified"},
 		{`"env":[{"name":"A","valueFrom":{"secretKeyRef":{"name":"db","key":"bad key"}}}]`, "secretKeyRef.key"},
+		{`"env":[{"name":"FOO=BAR","value":"v"}]`, "must not contain '='"},
+		{`"env":[{"name":"FOO\u0000BAR","value":"v"}]`, "must not contain '='"},
+		{`"envFrom":[{"prefix":"BAD=PRE_","secretRef":{"name":"db"}}]`, "must not contain '='"},
 		{`"envFrom":[{"configMapRef":{"name":"x"}}]`, "configMapRef"},
 	} {
 		r := c.do("POST", "/api/v1/namespaces/default/pods", strings.Replace(pod(tc.container), `"name":"p"`, `"name":"q"`, 1))

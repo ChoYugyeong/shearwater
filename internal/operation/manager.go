@@ -6,9 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"shearwater/internal/apis"
 	"shearwater/internal/auth"
@@ -476,14 +474,9 @@ func (m *Manager) continueExternal(ctx context.Context, x Executor, id, token st
 // bounded keeps execution errors short and printable before they are stored
 // or returned to a model.
 func bounded(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, strings.TrimSpace(s))
+	s = singleLine(s)
 	if len(s) > 400 {
-		s = s[:400] + "..."
+		s = truncateUTF8(s, 400) + "..."
 	}
 	return s
 }

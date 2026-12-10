@@ -29,3 +29,17 @@ func TestPodFindingsDescribeEvidenceWithoutInventingCause(t *testing.T) {
 		t.Fatal(f)
 	}
 }
+
+func TestCompactObjectSecretHidesValues(t *testing.T) {
+	sec := &apis.Secret{
+		SecretType: apis.SecretTypeOpaque,
+		Data:       map[string][]byte{"user": []byte("admin"), "password": []byte("super-secret-value")},
+	}
+	got := CompactObject(sec)
+	if got != "type=Opaque keys=2" {
+		t.Fatalf("unexpected compact secret output: %q", got)
+	}
+	if strings.Contains(got, "super-secret-value") || strings.Contains(got, "admin") {
+		t.Fatalf("secret value leaked in compact view: %q", got)
+	}
+}

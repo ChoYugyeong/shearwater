@@ -354,17 +354,22 @@ func (Engine) Diagnose(tx *store.Tx, r Record, result *Result) error {
 			continue
 		}
 		count++
+		if len(p.Status.ContainerStatuses) == 0 {
+			result.Facts = append(result.Facts, fmt.Sprintf("Pod %s: phase=%q", p.Metadata.Name, p.Status.Phase))
+			continue
+		}
 		for _, c := range p.Status.ContainerStatuses {
 			reason := "running"
 			if c.State.Waiting != nil {
 				reason = c.State.Waiting.Reason
+				if c.State.Waiting.Message != "" {
+					reason += ": " + c.State.Waiting.Message
+				}
 			}
 			if c.State.Terminated != nil {
 				reason = fmt.Sprintf("terminated exit=%d", c.State.Terminated.ExitCode)
 			}
-			if len(reason) > 80 {
-				reason = reason[:80]
-			}
+			reason = truncateUTF8(singleLine(reason), 160)
 			result.Facts = append(result.Facts, fmt.Sprintf("Pod %s: ready=%t restarts=%d state=%q", p.Metadata.Name, c.Ready, c.RestartCount, reason))
 		}
 	}
