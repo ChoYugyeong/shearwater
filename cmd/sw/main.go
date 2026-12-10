@@ -48,6 +48,7 @@ const usage = `sw - Shearwater ` + api.Version + `
   sw workflow    review/approve/resume the saved app workflow without copying connection flags
   sw lease       list app leases or release an app held by a task
   sw task        delegate one app, approve server plans, inspect evidence, or resume with a new token
+  sw demo        watch an agent update, break and recover a throwaway Compose app (needs Docker)
   sw compose     serve the same delegated operations for an existing Docker Compose project
   sw edge        publish Services on the host's ports 80/443 by host name with automatic HTTPS
 
@@ -102,6 +103,8 @@ func main() {
 		err = runTask(args, os.Stdout)
 	case "compose":
 		err = runCompose(args, os.Stdout)
+	case "demo":
+		err = runDemo(args, os.Stdout)
 	case "edge":
 		err = runEdge(args, os.Stdout)
 	case "down":
