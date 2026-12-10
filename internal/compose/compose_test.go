@@ -369,9 +369,85 @@ func TestRouteRules(t *testing.T) {
 	if _, err = b.route(service{Ports: []port{{Target: 80, Published: "8000-8010"}}}, "web", 80); err == nil {
 		t.Fatal("port ranges are unsupported")
 	}
+	r, err = b.route(service{Ports: []port{{Target: 80, Protocol: "TCP", Published: "18080"}}}, "web", 80)
+	if err != nil || r.IP != "127.0.0.1" || r.Port.Port != 18080 || r.Port.TargetPort.Int != 80 {
+		t.Fatal("uppercase TCP protocol was not accepted", r, err)
+	}
 	var p port
 	if err = json.Unmarshal([]byte(`{"target":80,"published":18080}`), &p); err != nil || p.Published != "18080" {
 		t.Fatal("numeric published port", p, err)
+	}
+}
+
+func TestCrashAfterOverrideWriteResumesAndRunsCompose(t *testing.T) {
+	h := newHost(t)
+	h.add(pinnedV1, nil)
+	x := newHarness(t, h, operation.Spec{Port: 80, Allow: []string{"update"}})
+	p := x.approved("update", pinnedV2)
+	rec := x.stored()
+	var plan operation.Plan
+	for _, pl := range rec.Plans {
+		if pl.Hash == p.Plan {
+			plan = pl
+		}
+	}
+	// Simulate a crash right after writing the override file (attempted=true),
+	// before `docker compose up` replaced the old container.
+	if _, err := x.b.override(rec, plan, plan.BaseGeneration+1); err != nil {
+		t.Fatal(err)
+	}
+	target, err := x.b.Execute(context.Background(), rec, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ups != 1 || target.Generation != 1 || h.conts[0].Config.Labels[operation.Marker] != p.Plan {
+		t.Fatalf("resume after crash before up did not run compose: ups=%d target=%+v labels=%v", h.ups, target, h.conts[0].Config.Labels)
+	}
+}
+
+func TestMultiNetworkContainerObserveIsDeterministic(t *testing.T) {
+	h := newHost(t)
+	h.add(pinnedV1, nil)
+	h.conts[0].NetworkSettings.Networks = map[string]struct {
+		IPAddress string `json:"IPAddress"`
+	}{
+		"z_net": {IPAddress: "172.29.0.10"},
+		"a_net": {IPAddress: "172.28.0.10"},
+		"m_net": {IPAddress: "172.30.0.10"},
+	}
+	x := newHarness(t, h, operation.Spec{Port: 80, Allow: []string{"update"}})
+	var firstFP string
+	for i := 0; i < 20; i++ {
+		var probedIP string
+		x.m.Probe = func(_ context.Context, ip string, port int32, c operation.Check) operation.HTTPProof {
+			if port == 80 && probedIP == "" {
+				probedIP = ip
+			}
+			return operation.HTTPProof{Path: c.Path, Status: 200, Passed: true}
+		}
+		v := x.call(false, operation.Request{Action: "verify"})
+		if v.State != "healthy" {
+			t.Fatalf("iter %d: got state %s", i, v.State)
+		}
+		if probedIP != "172.28.0.10" {
+			t.Fatalf("iter %d: expected sorted first network IP 172.28.0.10, got %s", i, probedIP)
+		}
+		rec := x.stored()
+		if rec.LastCheck == nil {
+			t.Fatal("missing proof")
+		}
+		obs, err := x.b.Observe(nil, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(obs.Replicas) != 1 || obs.Replicas[0].IP != "172.28.0.10" {
+			t.Fatalf("iter %d: unexpected replicas %+v", i, obs.Replicas)
+		}
+		if i == 0 {
+			firstFP = obs.Fingerprint
+		} else if obs.Fingerprint != firstFP {
+			t.Fatalf("iter %d: fingerprint changed %q != %q", i, obs.Fingerprint, firstFP)
+		}
 	}
 }
 

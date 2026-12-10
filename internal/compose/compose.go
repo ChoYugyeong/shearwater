@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"shearwater/internal/apis"
 	"shearwater/internal/operation"
@@ -68,13 +70,39 @@ func CLI(command []string, dir string, env []string) Runner {
 		err := cmd.Run()
 		text := out.String()
 		if len(text) > 16<<10 {
-			text = text[len(text)-16<<10:]
+			text = tailUTF8(text, 16<<10)
 		}
 		if err != nil {
-			return text, fmt.Errorf("docker compose %s: %w: %s", args[len(args)-1], err, strings.TrimSpace(text))
+			sub := "command"
+			if len(args) > 0 {
+				sub = args[len(args)-1]
+			}
+			return text, fmt.Errorf("docker compose %s: %w: %s", sub, err, strings.TrimSpace(text))
 		}
 		return text, nil
 	}
+}
+
+func tailUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+func headUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func digest(v any) string {
@@ -216,7 +244,7 @@ func (s service) replicas() int32 {
 func (b *Backend) route(s service, name string, want int32) (*operation.Route, error) {
 	var tcp []port
 	for _, p := range s.Ports {
-		if (p.Protocol == "" || p.Protocol == "tcp") && (want == 0 || p.Target == want) {
+		if (p.Protocol == "" || strings.EqualFold(p.Protocol, "tcp")) && (want == 0 || p.Target == want) {
 			tcp = append(tcp, p)
 		}
 	}
@@ -589,7 +617,8 @@ func (b *Backend) Observe(_ *store.Tx, r operation.Record) (operation.Observatio
 			continue
 		}
 		ip := ""
-		for _, n := range c.NetworkSettings.Networks {
+		for _, netName := range slices.Sorted(maps.Keys(c.NetworkSettings.Networks)) {
+			n := c.NetworkSettings.Networks[netName]
 			if addr, err := netip.ParseAddr(n.IPAddress); err == nil && b.Managed(addr) {
 				ip = addr.String()
 				break
@@ -664,7 +693,7 @@ func (b *Backend) Diagnose(_ *store.Tx, r operation.Record, result *operation.Re
 			reason += ": " + c.State.Error
 		}
 		if len(reason) > 120 {
-			reason = reason[:120]
+			reason = headUTF8(reason, 120)
 		}
 		gen := c.Config.Labels[generationLabel]
 		result.Facts = append(result.Facts, fmt.Sprintf("container %s: image=%s generation=%s health=%s exit=%d restarts=%d state=%q", strings.TrimPrefix(c.Name, "/"), c.Config.Image, gen, health, c.State.ExitCode, c.RestartCount, reason))
