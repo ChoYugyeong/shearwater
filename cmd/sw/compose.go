@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,23 @@ type fileList []string
 
 func (f *fileList) String() string     { return strings.Join(*f, ",") }
 func (f *fileList) Set(v string) error { *f = append(*f, v); return nil }
+
+// defaultDockerSocket follows DOCKER_HOST when it names a Unix socket and
+// falls back to Docker Desktop's per-user socket when the system one is absent.
+func defaultDockerSocket(home string) string {
+	if path, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok && path != "" {
+		return path
+	}
+	const system = "/var/run/docker.sock"
+	if _, err := os.Stat(system); err != nil {
+		if desktop := filepath.Join(home, ".docker", "run", "docker.sock"); home != "" {
+			if _, err := os.Stat(desktop); err == nil {
+				return desktop
+			}
+		}
+	}
+	return system
+}
 
 func composeServeHint(configDir, listen, project string) string {
 	return fmt.Sprintf("operator, in another terminal: sw task create --name SERVICE --port PORT --allow update,recover --out NEW_DIR\n"+
@@ -55,7 +73,8 @@ func runCompose(args []string, out io.Writer) error {
 	configDir := fs.String("config-dir", filepath.Join(home, ".config", "shearwater-compose"), "operator credentials: CA, server certificate and admin token")
 	dataDir := fs.String("data-dir", filepath.Join(home, ".local", "state", "shearwater-compose"), "operation ledger and override files")
 	listen := fs.String("listen", "127.0.0.1:16444", "local HTTPS address for sw task and agents")
-	socket := fs.String("docker-socket", "/var/run/docker.sock", "Docker Engine API socket")
+	socket := fs.String("docker-socket", defaultDockerSocket(home), "Docker Engine API socket")
+	replicaChecks := fs.String("replica-checks", "auto", "how new containers are checked: direct (each container's address), published (the published host port; one replica only), or auto (published on Docker Desktop and outside Linux)")
 	command := fs.String("compose-command", "docker compose", "compose command to run")
 	timeout := fs.Duration("up-timeout", 5*time.Minute, "limit for one docker compose up, including an image pull")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -119,6 +138,24 @@ func runCompose(args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	switch *replicaChecks {
+	case "direct":
+	case "published":
+		backend.ViaPublished = true
+	case "auto":
+		backend.ViaPublished = goruntime.GOOS != "linux"
+		if !backend.ViaPublished {
+			probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+			hidden, err := compose.NewEngine(*socket).HidesContainers(probe)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("ask Docker at %s: %w", *socket, err)
+			}
+			backend.ViaPublished = hidden
+		}
+	default:
+		return fmt.Errorf("--replica-checks must be auto, direct or published")
+	}
 	check, cancel := context.WithTimeout(ctx, 30*time.Second)
 	services, err := backend.Check(check)
 	cancel()
@@ -145,6 +182,9 @@ func runCompose(args []string, out io.Writer) error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	fmt.Fprintf(out, "sw compose serve: project %s (services: %s) on https://%s\n", *project, strings.Join(services, ", "), *listen)
+	if backend.ViaPublished {
+		fmt.Fprintln(out, "sw compose serve: container addresses are not reachable from this host, so checks go through published host ports (one replica per service)")
+	}
 	io.WriteString(out, composeServeHint(*configDir, *listen, *project))
 	go func() {
 		<-ctx.Done()

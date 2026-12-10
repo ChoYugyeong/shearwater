@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -132,4 +133,17 @@ func (e *Engine) Image(ctx context.Context, ref string) (ImageInfo, error) {
 	var info ImageInfo
 	err := e.get(ctx, "/images/"+url.PathEscape(ref)+"/json", &info)
 	return info, err
+}
+
+// HidesContainers reports whether the Docker Engine runs inside a virtual
+// machine whose container addresses this host cannot reach, as Docker
+// Desktop does on macOS, Windows and Linux.
+func (e *Engine) HidesContainers(ctx context.Context) (bool, error) {
+	var info struct {
+		OperatingSystem string
+	}
+	if err := e.get(ctx, "/info", &info); err != nil {
+		return false, err
+	}
+	return strings.Contains(info.OperatingSystem, "Docker Desktop"), nil
 }

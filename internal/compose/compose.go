@@ -51,6 +51,11 @@ type Backend struct {
 	Run      Runner
 	// Timeout bounds one `docker compose up`, including an image pull.
 	Timeout time.Duration
+	// ViaPublished checks a service through its published host port instead
+	// of each container's own address. It is for Docker hosts that keep
+	// containers inside a virtual machine (Docker Desktop), and it only
+	// proves anything when exactly one container is behind that port.
+	ViaPublished bool
 
 	mu        sync.Mutex // serializes Execute; Observe never waits for it
 	cacheMu   sync.Mutex
@@ -600,6 +605,9 @@ func (b *Backend) Observe(_ *store.Tx, r operation.Record) (operation.Observatio
 		return o, fail("STALE", "the published port or container port changed")
 	}
 	want := s.replicas()
+	if b.ViaPublished && (want != 1 || r.Route.IP == "") {
+		return o, fail("UNSUPPORTED", "this Docker host keeps container addresses inside a virtual machine (Docker Desktop), so a service can only be checked through a published host port with exactly one replica")
+	}
 	image := ""
 	if len(st.containers) > 0 {
 		image = st.containers[0].Config.Image
@@ -632,6 +640,10 @@ func (b *Backend) Observe(_ *store.Tx, r operation.Record) (operation.Observatio
 			return o, err
 		}
 		rep := operation.Replica{UID: c.ID, ContainerID: c.ID, ImageID: imageID, IP: ip, Port: r.Route.Port.TargetPort.Int}
+		if b.ViaPublished {
+			// The only container is the one answering on the published port.
+			rep.IP, rep.Port = r.Route.IP, r.Route.Port.Port
+		}
 		ready = append(ready, rep)
 		identities = append(identities, []any{rep.UID, rep.IP, rep.ImageID, rep.Port})
 	}
@@ -643,7 +655,9 @@ func (b *Backend) Observe(_ *store.Tx, r operation.Record) (operation.Observatio
 	o.Ready, o.Image, o.Replicas = true, image, ready
 	o.FrontIP, o.FrontPort = r.Route.IP, r.Route.Port.Port
 	o.Scope = "every new container directly"
-	if o.FrontIP != "" {
+	if b.ViaPublished {
+		o.Scope = "the single new container through its published host port"
+	} else if o.FrontIP != "" {
 		o.Scope += " and the published host port"
 	}
 	o.Fingerprint = digest([]any{r.UID, r.Generation, s.base, image, r.Route, r.GoalChecks, identities})

@@ -531,3 +531,51 @@ func TestComposeOverrideBeforeUpIsNotAnExecutionReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerDesktopChecksTheSingleContainerThroughItsPublishedPort(t *testing.T) {
+	h := newHost(t)
+	h.add(pinnedV1, nil)
+	x := newHarness(t, h, operation.Spec{Allow: []string{"update"}})
+	x.b.ViaPublished = true
+	var probed []string
+	x.m.Probe = func(_ context.Context, ip string, port int32, c operation.Check) operation.HTTPProof {
+		probed = append(probed, fmt.Sprintf("%s:%d", ip, port))
+		return operation.HTTPProof{Path: c.Path, Status: 200, Passed: true}
+	}
+	v := x.call(false, operation.Request{Action: "verify"})
+	if v.State != "healthy" || len(probed) == 0 {
+		t.Fatal("expected a verified app", v, probed)
+	}
+	for _, addr := range probed {
+		// The container's own address (172.28.0.x) is inside Docker's VM.
+		if addr != "127.0.0.1:18080" {
+			t.Fatal("checks must only use the published host port", probed)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(v.HTTP), "through its published host port") || strings.Contains(fmt.Sprint(v.HTTP), "directly") {
+		t.Fatal("HTTP scope must say what was checked", v.HTTP)
+	}
+}
+
+func TestDockerDesktopRefusesWhatAPublishedPortCannotProve(t *testing.T) {
+	for name, change := range map[string]func(*fakeHost) operation.Spec{
+		"two replicas": func(h *fakeHost) operation.Spec {
+			h.service["deploy"] = map[string]any{"replicas": 2}
+			h.add(pinnedV1, nil)
+			return operation.Spec{}
+		},
+		"no published port": func(h *fakeHost) operation.Spec {
+			h.service["ports"] = nil
+			return operation.Spec{Port: 80}
+		},
+	} {
+		h := newHost(t)
+		h.add(pinnedV1, nil)
+		x := newHarness(t, h, change(h))
+		x.b.ViaPublished = true
+		v, err := x.act(false, operation.Request{Action: "verify"})
+		if told := fmt.Sprint(err, v.Facts, v.Unknown); v.State == "healthy" || !strings.Contains(told, "Docker Desktop") {
+			t.Fatalf("%s: a published port proves one container only, got %s %s", name, v.State, told)
+		}
+	}
+}
