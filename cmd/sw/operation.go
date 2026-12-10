@@ -30,11 +30,23 @@ func workflowAPI(w appWorkflow) (*agentClient, error) {
 	}
 	return localAPI(w.Config, w.Listen)
 }
+func operationTimeout(action string) time.Duration {
+	switch action {
+	case "continue":
+		return 6 * time.Minute
+	case "verify":
+		return 60 * time.Second
+	default:
+		return 30 * time.Second
+	}
+}
+
 func operationRequest(c *agentClient, id string, q operation.Request) (operation.Result, error) {
 	var result operation.Result
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	timeout := operationTimeout(q.Action)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c.client.Timeout = 30 * time.Second
+	c.client.Timeout = timeout
 	b, e := json.Marshal(q)
 	if e != nil {
 		return result, e
@@ -173,10 +185,20 @@ func delegatedInstructions(w appWorkflow, write bool) string {
 // tool list. A malicious client calling this API with its delegated token is
 // refused by the server, even if it edits its local file or launches this CLI.
 func runTask(args []string, out io.Writer) error {
+	const taskUsage = "usage: sw task create|status|review|approve|discard|stage-image|diagnose|evidence|revoke|resume [flags]\n"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		_, err := io.WriteString(out, taskUsage)
+		return err
+	}
 	if len(args) == 0 {
-		return fmt.Errorf("task requires create, review, approve, discard, stage-image, revoke, or resume")
+		return fmt.Errorf("%s", strings.TrimSpace(taskUsage))
 	}
 	action := args[0]
+	switch action {
+	case "create", "status", "review", "approve", "discard", "stage-image", "diagnose", "evidence", "revoke", "resume":
+	default:
+		return fmt.Errorf("unknown task command %q; %s", action, strings.TrimSpace(taskUsage))
+	}
 	f := flag.NewFlagSet("task "+action, flag.ContinueOnError)
 	config := f.String("config-dir", defaultConfigDir, "operator credentials; never give these to the agent")
 	listen := f.String("listen", defaultListen, "local HTTPS API")

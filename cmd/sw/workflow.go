@@ -809,10 +809,20 @@ func runConnect(args []string, out io.Writer) error {
 }
 
 func runWorkflow(args []string, out io.Writer) error {
+	const workflowUsage = "usage: sw workflow status|stage-image|review|approve|discard|mcp-config [flags]\n"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		_, err := io.WriteString(out, workflowUsage)
+		return err
+	}
 	if len(args) == 0 {
-		return fmt.Errorf("workflow requires status, stage-image, review, approve, or discard")
+		return fmt.Errorf("%s", strings.TrimSpace(workflowUsage))
 	}
 	action := args[0]
+	switch action {
+	case "status", "stage-image", "review", "approve", "discard", "mcp-config":
+	default:
+		return fmt.Errorf("unknown workflow command %q; %s", action, strings.TrimSpace(workflowUsage))
+	}
 	f := flag.NewFlagSet("workflow "+action, flag.ContinueOnError)
 	file := f.String("file", "", "absolute workflow file")
 	confirm := f.String("confirm", "", "exact reviewed plan hash (approve/discard)")

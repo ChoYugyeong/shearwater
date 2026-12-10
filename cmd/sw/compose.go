@@ -33,9 +33,18 @@ type fileList []string
 func (f *fileList) String() string     { return strings.Join(*f, ",") }
 func (f *fileList) Set(v string) error { *f = append(*f, v); return nil }
 
+func composeServeHint(configDir, listen, project string) string {
+	return fmt.Sprintf("operator: sw task create --config-dir %s --listen %s -n %s --name SERVICE ...\n", configDir, listen, project)
+}
+
 func runCompose(args []string, out io.Writer) error {
+	const composeUsage = "usage: sw compose serve --file compose.yaml --project NAME [flags]\n"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		_, err := io.WriteString(out, composeUsage)
+		return err
+	}
 	if len(args) == 0 || args[0] != "serve" {
-		return fmt.Errorf("usage: sw compose serve --file compose.yaml --project NAME [flags]")
+		return fmt.Errorf("%s", strings.TrimSpace(composeUsage))
 	}
 	fs := flag.NewFlagSet("compose serve", flag.ContinueOnError)
 	var files fileList
@@ -50,6 +59,12 @@ func runCompose(args []string, out io.Writer) error {
 	timeout := fs.Duration("up-timeout", 5*time.Minute, "limit for one docker compose up, including an image pull")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected compose arguments")
+	}
+	if *timeout <= 0 {
+		return fmt.Errorf("--up-timeout must be greater than zero")
 	}
 	if len(files) == 0 || !apis.IsDNS1123Label(*project) {
 		return fmt.Errorf("give at least one --file and a --project that is a lowercase DNS label")
@@ -119,10 +134,12 @@ func runCompose(args []string, out io.Writer) error {
 		Handler:           operationsOnly(srv),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{mat.Server}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	fmt.Fprintf(out, "sw compose serve: project %s (services: %s) on https://%s\n", *project, strings.Join(services, ", "), *listen)
-	fmt.Fprintf(out, "operator: sw task create --config %s --listen %s --namespace %s --name SERVICE ...\n", *configDir, *listen, *project)
+	io.WriteString(out, composeServeHint(*configDir, *listen, *project))
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -164,6 +181,8 @@ func operationsOnly(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		http.Error(w, `{"code":"NOT_FOUND","message":"sw compose serve only serves `+operation.Prefix+`"}`, http.StatusNotFound)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"NOT_FOUND","message":"sw compose serve only serves `+operation.Prefix+`"}`+"\n")
 	})
 }

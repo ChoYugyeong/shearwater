@@ -236,3 +236,38 @@ func TestContinueRetainsItsReceiptAcrossReadOnlyReadinessPolling(t *testing.T) {
 		})
 	}
 }
+
+func TestSubcommandHelpAndUpfrontActionChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   func([]string, io.Writer) error
+		want string
+	}{
+		{"task", runTask, "usage: sw task"},
+		{"workflow", runWorkflow, "usage: sw workflow"},
+		{"service", runService, "usage: sw service"},
+		{"compose", runCompose, "usage: sw compose serve"},
+		{"edge", runEdge, "usage: sw edge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := tc.fn([]string{"-h"}, &out); err != nil {
+				t.Fatalf("%s -h failed: %v", tc.name, err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("%s -h output %q missing %q", tc.name, out.String(), tc.want)
+			}
+		})
+	}
+
+	var out bytes.Buffer
+	if err := runTask([]string{"bogus"}, &out); err == nil || !strings.Contains(err.Error(), "unknown task command") {
+		t.Fatalf("expected unknown task command error, got %v", err)
+	}
+	if err := runWorkflow([]string{"bogus"}, &out); err == nil || !strings.Contains(err.Error(), "unknown workflow command") {
+		t.Fatalf("expected unknown workflow command error, got %v", err)
+	}
+	if err := runService([]string{"bogus"}, &out); err == nil || !strings.Contains(err.Error(), "unknown service action") {
+		t.Fatalf("expected unknown service action error, got %v", err)
+	}
+}
