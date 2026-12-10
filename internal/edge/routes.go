@@ -41,7 +41,12 @@ type Route struct {
 func Routes(services []apis.Service) (map[string]Route, []string) {
 	slices.SortStableFunc(services, func(a, b apis.Service) int {
 		at, bt := a.Metadata.CreationTimestamp, b.Metadata.CreationTimestamp
-		if at != nil && bt != nil && !at.Time.Equal(bt.Time) {
+		switch {
+		case at != nil && bt == nil:
+			return -1
+		case at == nil && bt != nil:
+			return 1
+		case at != nil && bt != nil && !at.Time.Equal(bt.Time):
 			return at.Time.Compare(bt.Time)
 		}
 		return strings.Compare(a.Metadata.Namespace+"/"+a.Metadata.Name, b.Metadata.Namespace+"/"+b.Metadata.Name)

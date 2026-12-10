@@ -426,3 +426,87 @@ func TestRenewedCertificateIsServedOnlyOnceItsValidityHasStarted(t *testing.T) {
 		t.Fatal("a first certificate must be served even when it is dated ahead")
 	}
 }
+
+func TestEnsureClearsFailedHostStateWhenUnpublished(t *testing.T) {
+	issuer := &failing{}
+	now := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	c := &Certs{Dir: t.TempDir(), Issuer: issuer, Now: func() time.Time { return now }}
+	c.Ensure(context.Background(), []string{"bad.example.com"})
+	if issuer.calls.Load() != 1 {
+		t.Fatalf("expected 1 order call, got %d", issuer.calls.Load())
+	}
+	if st := c.States(); len(st) != 1 || st["bad.example.com"].LastError == "" {
+		t.Fatalf("expected failed state for bad.example.com, got %+v", st)
+	}
+	// Unpublish host: state map must be cleared even though no cert was ever issued.
+	c.Ensure(context.Background(), nil)
+	if st := c.States(); len(st) != 0 {
+		t.Fatalf("expected failed host state to be cleared when unpublished, got %+v", st)
+	}
+	// Re-publishing should attempt issuance immediately without stale backoff.
+	c.Ensure(context.Background(), []string{"bad.example.com"})
+	if issuer.calls.Load() != 2 {
+		t.Fatalf("expected immediate retry after unpublish/republish, got %d calls", issuer.calls.Load())
+	}
+}
+
+func TestEnsurePromotesPendingRenewedCertificate(t *testing.T) {
+	a := acmetest.New()
+	defer a.Close()
+	a.Lifetime = 90 * time.Second
+	var c *Certs
+	a.Fetch = func(_, path string) (string, error) {
+		body, ok := c.Challenge(path)
+		if !ok {
+			return "", errors.New("404")
+		}
+		return body, nil
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ahead := time.Duration(0)
+	c = &Certs{Dir: t.TempDir(), Issuer: &acme.Client{Directory: a.Directory(), Key: key, PollEvery: time.Millisecond},
+		Now: func() time.Time { return time.Now().Add(ahead) }}
+	hosts := []string{"app.example.com"}
+	c.Ensure(context.Background(), hosts)
+	first := leafOf(c.certs["app.example.com"])
+
+	ahead = 45 * time.Second
+	a.NotBefore = ahead + 8*time.Second
+	c.Ensure(context.Background(), hosts)
+	if len(a.Issued) != 2 || c.pending["app.example.com"] == nil {
+		t.Fatalf("expected renewed certificate to be queued in pending: issued=%d pending=%v", len(a.Issued), c.pending)
+	}
+	// Advance clock past activation time and call Ensure without calling GetCertificate.
+	ahead = time.Until(first.NotAfter) - 5*time.Second
+	c.Ensure(context.Background(), hosts)
+	if c.pending["app.example.com"] != nil {
+		t.Fatal("expected Ensure to clear pending after promotion")
+	}
+	if got := leafOf(c.certs["app.example.com"]); got.Equal(first) {
+		t.Fatal("expected Ensure to promote the renewed certificate into c.certs")
+	}
+}
+
+func TestRoutesHandlesMixedNilAndNonNilCreationTimestamps(t *testing.T) {
+	older := &apis.Time{Time: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+	newer := &apis.Time{Time: older.Add(time.Hour)}
+	noTimeA := svc("default", "aaa", "10.96.0.10", map[string]string{HostAnnotation: "shared.example.com,a.example.com"})
+	withTime := svc("default", "zzz", "10.96.0.11", map[string]string{HostAnnotation: "shared.example.com,b.example.com"})
+	withTime.Metadata.CreationTimestamp = newer
+	withOlder := svc("default", "mmm", "10.96.0.12", map[string]string{HostAnnotation: "shared.example.com,c.example.com"})
+	withOlder.Metadata.CreationTimestamp = older
+	noTimeB := svc("default", "bbb", "10.96.0.13", map[string]string{HostAnnotation: "d.example.com"})
+
+	for _, input := range [][]apis.Service{
+		{noTimeA, noTimeB, withTime, withOlder},
+		{withOlder, withTime, noTimeB, noTimeA},
+	} {
+		routes, problems := Routes(input)
+		if routes["shared.example.com"].Service != "mmm" {
+			t.Fatalf("oldest timestamped service should win shared host, got %+v", routes["shared.example.com"])
+		}
+		if len(routes) != 5 || len(problems) != 2 {
+			t.Fatalf("unexpected routes=%v problems=%v", routes, problems)
+		}
+	}
+}

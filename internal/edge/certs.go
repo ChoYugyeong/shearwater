@@ -238,7 +238,15 @@ func (c *Certs) Ensure(ctx context.Context, hosts []string) time.Duration {
 	for h := range c.certs {
 		if !wanted[h] {
 			delete(c.certs, h)
+		}
+	}
+	for h := range c.state {
+		if !wanted[h] {
 			delete(c.state, h)
+		}
+	}
+	for h := range c.pending {
+		if !wanted[h] {
 			delete(c.pending, h)
 		}
 	}
@@ -257,9 +265,17 @@ func (c *Certs) Ensure(ctx context.Context, hosts []string) time.Duration {
 			st = &CertState{}
 			c.state[host] = st
 		}
-		cert := c.certs[host]
+		var cert *tls.Certificate
 		if p := c.pending[host]; p != nil {
-			cert = p.cert // already renewed; it only waits for its start time
+			if !c.now().Before(p.at) {
+				c.certs[host] = p.cert
+				delete(c.pending, host)
+			} else {
+				cert = p.cert // already renewed; it only waits for its start time
+			}
+		}
+		if cert == nil {
+			cert = c.certs[host]
 		}
 		c.mu.Unlock()
 		if cert == nil {
