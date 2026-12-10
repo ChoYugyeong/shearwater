@@ -22,34 +22,6 @@ const (
 	bridgeNFCallIPTablesPath = "/proc/sys/net/bridge/bridge-nf-call-iptables"
 )
 
-// NetpolPlan is the compiled node-local NetworkPolicy state for one node's
-// PodCIDR. HasPolicies reports whether any NetworkPolicy object exists in the
-// cluster; Pods holds only local Pods isolated for ingress and/or egress.
-type NetpolPlan struct {
-	HasPolicies bool
-	Pods        []PodNetpol
-}
-
-// PodNetpol holds the compiled allow lists for one local Pod.
-type PodNetpol struct {
-	IP              netip.Addr
-	IngressIsolated bool
-	Ingress         []NetpolRule
-	EgressIsolated  bool
-	Egress          []NetpolRule
-}
-
-// NetpolRule is one allowed traffic tuple.
-//   - Peer 0.0.0.0/0 matches any IPv4 peer (no -s/-d match is emitted).
-//   - Protocol "" matches any protocol and port; "TCP" or "UDP" restricts it.
-//   - Port 0 matches all ports of Protocol; EndPort > Port matches Port..EndPort.
-type NetpolRule struct {
-	Peer     netip.Prefix
-	Protocol string
-	Port     uint16
-	EndPort  uint16
-}
-
 // KernelNetpol enforces NetworkPolicy rules in the filter table via three
 // Shearwater-owned chains jumped from SHEARWATER-FORWARD. Filtering runs in
 // FORWARD (after Service DNAT and before masquerading), so original source Pod

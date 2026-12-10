@@ -19,8 +19,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"golang.org/x/sys/unix"
 )
 
 type chatCall struct {
@@ -570,8 +568,7 @@ func runChat(args []string, in *os.File, out io.Writer) error {
 			if line != "/approve" {
 				id = strings.TrimSpace(strings.TrimPrefix(line, "/approve "))
 			}
-			_, ttyErr := unix.IoctlGetTermios(int(in.Fd()), unix.TCGETS)
-			if !o.Write || ttyErr != nil || id != reviewed || !s.reviewablePlan(id) {
+			if !o.Write || !isTerminal(in.Fd()) || id != reviewed || !s.reviewablePlan(id) {
 				err = fmt.Errorf("interactive write mode and /review of this exact plan are required")
 				break
 			}

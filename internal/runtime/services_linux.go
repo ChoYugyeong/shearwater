@@ -19,17 +19,6 @@ const serviceSNAT = "SHEARWATER-SVC-SNAT"
 const serviceInput = "SHEARWATER-SVC-INPUT"
 const serviceMarker = "shearwater:services:v1"
 
-type ServiceBackend struct {
-	UID     string
-	Address netip.AddrPort
-}
-
-type ServiceRoute struct {
-	UID      string
-	Address  netip.AddrPort
-	Backends []ServiceBackend
-}
-
 // KernelServices programs TCP DNAT rather than accepting TCP in the sw
 // process. The application sockets and the NAT connection table therefore
 // outlive an ordinary sw restart. Callers serialize Reconcile/ForgetPod; a

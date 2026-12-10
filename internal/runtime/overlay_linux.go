@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	OverlayName  = "sw-vxlan0"
 	overlayAlias = "shearwater:overlay"
 	// OverlayPort is flannel's VXLAN port; the IANA port 4789 is often
 	// taken by Docker's overlay network.
@@ -41,19 +40,6 @@ const (
 	iflaVXLANLearning = 7
 	iflaVXLANPort     = 15
 )
-
-// Peer is another node's end of the overlay.
-type Peer struct {
-	PodCIDR netip.Prefix     // that node's /24
-	NodeIP  netip.Addr       // where its VXLAN packets go
-	MAC     net.HardwareAddr // its VXLAN device's address
-}
-
-// Overlay is this node's VXLAN device.
-type Overlay struct {
-	LocalIP netip.Addr   // this node's underlay address
-	PodCIDR netip.Prefix // this node's /24; its network address goes on the device
-}
 
 func be16(v uint16) []byte { b := make([]byte, 2); binary.BigEndian.PutUint16(b, v); return b }
 
