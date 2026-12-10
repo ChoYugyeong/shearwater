@@ -22,6 +22,11 @@ class FailureExplanationGateTest(unittest.TestCase):
             with self.subTest(release=release):
                 self.assertFalse(check.explains_failures(release))
 
+    def test_short_commands_start_with_alpha_17(self):
+        self.assertTrue(check.explains_failures('v0.1.0-alpha.17', check.FIRST_SHORT))
+        self.assertTrue(check.explains_failures('v0.2.0', check.FIRST_SHORT))
+        self.assertFalse(check.explains_failures('v0.1.0-alpha.16', check.FIRST_SHORT))
+
     def test_unparsed_version_does_not_quietly_skip(self):
         for release in ('', None, '0.1.0-alpha.14', 'v0.1.0-beta.1', 'latest'):
             with self.subTest(release=release):

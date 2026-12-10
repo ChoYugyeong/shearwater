@@ -6,7 +6,7 @@ runs the README's commands in order as an ordinary operator account in the
 `docker` group, on a host that has Docker and the `docker compose` plugin and
 nothing from Shearwater (a fresh GitHub-hosted runner, a new VPS):
 
-1. install `sw` with the README's installer block (or use --sw for a local build);
+1. install `sw` with the README's one-line installer (or use --sw for a local build);
 2. start a small Compose project the operator already runs (`web`, `other`);
 3. `sw compose serve` in front of it and `sw task create` for `web`;
 4. play the agent through the real `sw mcp --workflow` stdio server;
@@ -25,7 +25,7 @@ every image has an immutable digest, as with a real registry. Results go to
 --out: timings.json, transcript.json (the MCP calls, for the demo), and
 summary.md. Exit status is non-zero on the first broken guarantee.
 
-    python3 hack/compose-quickstart-check.py --release v0.1.0-alpha.16 --out /tmp/qs
+    python3 hack/compose-quickstart-check.py --release v0.1.0-alpha.17 --out /tmp/qs
     python3 hack/compose-quickstart-check.py --sw dist/sw --out /tmp/qs
 """
 import argparse
@@ -57,6 +57,10 @@ PAGES = {
 
 started = time.monotonic()
 strict = False
+# True for a local build and for alpha.17 and later: the README's one-line
+# installer and `sw task` without --config-dir, --listen and -n, which find
+# the running `sw compose serve` by themselves.
+short = False
 timings, transcript, steps = {}, [], []
 
 # The first release whose http_failed and diagnose say which check failed and
@@ -64,8 +68,12 @@ timings, transcript, steps = {}, [], []
 FIRST_EXPLAINING = (0, 1, 0, 15)
 
 
-def explains_failures(release):
-    """True unless release names a published version older than alpha.15.
+FIRST_SHORT = (0, 1, 0, 17)
+
+
+def explains_failures(release, first=FIRST_EXPLAINING):
+    """True unless release names a published version older than `first`
+    (alpha.15, where failure explanations appeared, unless given).
 
     A version that does not parse also gets every check: a wrong guess should
     fail loudly, not quietly skip the checks."""
@@ -75,7 +83,7 @@ def explains_failures(release):
     major, minor, patch, alpha = m.groups()
     # A final release sorts after every alpha of the same version.
     key = (int(major), int(minor), int(patch), int(alpha) if alpha is not None else float('inf'))
-    return key >= FIRST_EXPLAINING
+    return key >= first
 
 
 def log(msg):
@@ -148,7 +156,8 @@ class Agent:
 
 
 def operator(sw, scene, *args):
-    p = run([sw, 'task', *args, '--config-dir', CONF, '--listen', LISTEN], check=False)
+    where = [] if short else ['--config-dir', CONF, '--listen', LISTEN]
+    p = run([sw, 'task', *args, *where], check=False)
     value = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip().startswith('{') else {'error': (p.stdout + p.stderr).strip()[-1500:]}
     transcript.append({'scene': scene, 'who': 'operator', 'request': ['sw', 'task', *map(str, args)], 'response': value})
     return p.returncode, value
@@ -160,8 +169,11 @@ def page(url='http://127.0.0.1:18080/'):
 
 
 def install(release, bindir):
-    """The README's installer block, unchanged except for the version."""
+    """The README's installer, unchanged except for the version."""
     script = f'''set -eu
+curl -fsSL https://github.com/ChoYugyeong/shearwater/releases/download/{release}/install.sh | sh
+"$HOME/.local/bin/sw" version
+''' if short else f'''set -eu
 version={release}
 release="https://github.com/ChoYugyeong/shearwater/releases/download/$version"
 download_dir=$(mktemp -d)
@@ -220,7 +232,7 @@ def build_images(work):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument('--release', help='install this release with the README installer, e.g. v0.1.0-alpha.16')
+    src.add_argument('--release', help='install this release with the README installer, e.g. v0.1.0-alpha.17')
     src.add_argument('--sw', help='use this sw binary instead of installing')
     ap.add_argument('--out', required=True)
     ap.add_argument('--work', default='', help='scratch directory (default: a new temporary one)')
@@ -231,6 +243,8 @@ def main():
     # release, still installable with --release, skips them.
     global strict
     strict = bool(a.sw) or explains_failures(a.release)
+    global short
+    short = bool(a.sw) or explains_failures(a.release, FIRST_SHORT)
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     work = Path(a.work or tempfile.mkdtemp(prefix='swqs-')).resolve()
@@ -290,7 +304,7 @@ def main():
 
         # README step 3, including the shared handoff folder.
         run(['sudo', 'install', '-d', '-o', os.environ.get('USER') or run(['id', '-un']).stdout.strip(), '-m', '0755', HANDOFF])
-        code, grant = operator(sw, 'delegate', 'create', '-n', PROJECT, '--name', 'web', '--port', '80',
+        code, grant = operator(sw, 'delegate', 'create', *([] if short else ['-n', PROJECT]), '--name', 'web', '--port', '80',
                                '--allow', 'update,recover', '--expect-body', 'Welcome', '--out', HANDOFF / 'web', '--ttl', '2h')
         expect(code == 0 and grant.get('operation'), 'operator delegates one service', result=grant)
         operation = grant['operation']
