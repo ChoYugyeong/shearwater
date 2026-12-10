@@ -9,6 +9,8 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -129,5 +131,18 @@ func TestKeyAuthorizationUsesRFC7638Thumbprint(t *testing.T) {
 	ka := c.KeyAuthorization("tok")
 	if !strings.HasPrefix(ka, "tok.") || len(ka) != len("tok.")+43 || ka != c.KeyAuthorization("tok") {
 		t.Fatal("unexpected key authorization", ka)
+	}
+}
+
+func TestFreshNonceReportsHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	c := &Client{Key: key, dir: &directory{NewNonce: srv.URL + "/nonce"}}
+	_, err := c.freshNonce(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("expected HTTP 503 error, got %v", err)
 	}
 }

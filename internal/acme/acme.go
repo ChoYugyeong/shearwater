@@ -139,6 +139,9 @@ func (c *Client) freshNonce(ctx context.Context) (string, error) {
 		return "", err
 	}
 	resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("acme: nonce endpoint returned HTTP %d", resp.StatusCode)
+	}
 	n := resp.Header.Get("Replay-Nonce")
 	if n == "" {
 		return "", errors.New("acme: authority returned no nonce")
@@ -314,9 +317,11 @@ func (c *Client) Obtain(ctx context.Context, domain string, present func(token, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if resp, err = c.post(ctx, o.Finalize, map[string]string{"csr": b64(csr)}, &o); err != nil {
+	var finalized order
+	if resp, err = c.post(ctx, o.Finalize, map[string]string{"csr": b64(csr)}, &finalized); err != nil {
 		return nil, nil, err
 	}
+	o = finalized
 	for tries := 0; o.Status != "valid"; tries++ {
 		if o.Status == "invalid" || tries > 60 {
 			if o.Error != nil {
@@ -327,9 +332,11 @@ func (c *Client) Obtain(ctx context.Context, domain string, present func(token, 
 		if err = c.wait(ctx, resp); err != nil {
 			return nil, nil, err
 		}
-		if resp, err = c.post(ctx, orderURL, nil, &o); err != nil {
+		var next order
+		if resp, err = c.post(ctx, orderURL, nil, &next); err != nil {
 			return nil, nil, err
 		}
+		o = next
 	}
 	if o.Certificate == "" {
 		return nil, nil, errors.New("acme: valid order without certificate URL")
@@ -375,9 +382,11 @@ func (c *Client) authorize(ctx context.Context, url string, present func(string,
 			if err = c.wait(ctx, resp); err != nil {
 				return err
 			}
-			if resp, err = c.post(ctx, url, nil, &a); err != nil {
+			var next authorization
+			if resp, err = c.post(ctx, url, nil, &next); err != nil {
 				return err
 			}
+			a = next
 			switch {
 			case a.Status == "valid":
 				return nil
