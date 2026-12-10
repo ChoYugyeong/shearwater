@@ -34,7 +34,8 @@ func (f *fileList) String() string     { return strings.Join(*f, ",") }
 func (f *fileList) Set(v string) error { *f = append(*f, v); return nil }
 
 func composeServeHint(configDir, listen, project string) string {
-	return fmt.Sprintf("operator: sw task create --config-dir %s --listen %s -n %s --name SERVICE ...\n", configDir, listen, project)
+	return fmt.Sprintf("operator, in another terminal: sw task create --name SERVICE --port PORT --allow update,recover --out NEW_DIR\n"+
+		"  (sw task finds this server by itself; with several servers add --listen %s, from another account also --config-dir %s -n %s)\n", listen, configDir, project)
 }
 
 func runCompose(args []string, out io.Writer) error {
@@ -130,6 +131,11 @@ func runCompose(args []string, out io.Writer) error {
 		return fmt.Errorf("%w (is another sw compose serve running? --listen picks another address)", err)
 	}
 	defer ln.Close()
+	if forget, err := recordServing(composeServing{Config: *configDir, Listen: *listen, Project: *project}); err != nil {
+		fmt.Fprintf(out, "sw compose serve: could not remember this server for sw task (%v); pass --config-dir and --listen there\n", err)
+	} else {
+		defer forget()
+	}
 	hs := &http.Server{
 		Handler:           operationsOnly(srv),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{mat.Server}, MinVersion: tls.VersionTLS12},

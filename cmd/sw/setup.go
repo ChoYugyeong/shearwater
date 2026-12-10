@@ -48,18 +48,39 @@ func userClientDir(home string) string {
 // sw status, get, observe or task after setup without repeating the paths.
 // Without a saved connection the server's own defaults stay in place.
 func savedClient(fs *flag.FlagSet, config, listen *string) error {
-	explicit := false
+	explicitConfig, explicitListen := false, false
 	fs.Visit(func(v *flag.Flag) {
-		if v.Name == "config-dir" || v.Name == "listen" {
-			explicit = true
+		switch v.Name {
+		case "config-dir":
+			explicitConfig = true
+		case "listen":
+			explicitListen = true
 		}
 	})
-	if explicit {
+	if explicitConfig {
+		return nil
+	}
+	if explicitListen {
+		// --listen alone picks one of this user's running compose servers.
+		if s, ok := servingAt(*listen); ok {
+			*config = s.Config
+		}
 		return nil
 	}
 	saved, err := clientDefaults()
 	if err != nil {
 		return err
+	}
+	if saved.Identity == "" {
+		// No `sw setup` connection: use the running `sw compose serve`.
+		s, ok, err := onlyServing()
+		if err != nil {
+			return err
+		}
+		if ok {
+			*config, *listen = s.Config, s.Listen
+			return nil
+		}
 	}
 	*config, *listen = saved.Config, saved.Listen
 	return nil

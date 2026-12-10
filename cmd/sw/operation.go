@@ -4,6 +4,7 @@ package main
 // directory containing only a public CA, a bounded delegation token and a small
 // connection file. Neither model prompts nor MCP settings contain token values.
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -184,6 +185,12 @@ func delegatedInstructions(w appWorkflow, write bool) string {
 // task is the human/operator surface. It is intentionally absent from the MCP
 // tool list. A malicious client calling this API with its delegated token is
 // refused by the server, even if it edits its local file or launches this CLI.
+// Where sw task approve asks for confirmation; tests replace both.
+var (
+	taskIn       io.Reader = os.Stdin
+	taskTerminal           = func() bool { return isTerminal(os.Stdin.Fd()) }
+)
+
 func runTask(args []string, out io.Writer) error {
 	const taskUsage = "usage: sw task create|status|review|approve|discard|stage-image|diagnose|evidence|revoke|resume [flags]\n"
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
@@ -234,6 +241,19 @@ func runTask(args []string, out io.Writer) error {
 	}
 	if !filepath.IsAbs(*config) {
 		return fmt.Errorf("operator config-dir must be absolute")
+	}
+	namespaceGiven := false
+	f.Visit(func(v *flag.Flag) { namespaceGiven = namespaceGiven || v.Name == "n" })
+	if !namespaceGiven {
+		// A compose server has one namespace: its project.
+		if s, ok := servingAt(*listen); ok && s.Config == *config {
+			*namespace = s.Project
+		}
+	}
+	if action != "create" && *id == "" {
+		if *id = rememberedTask(*config, *listen); *id != "" {
+			fmt.Fprintf(os.Stderr, "sw task %s: using --id=%s, the task last created here\n", action, *id)
+		}
 	}
 	if action != "create" && !operation.ValidID(*id) {
 		return fmt.Errorf("provide the exact --id from task creation")
@@ -338,9 +358,30 @@ func runTask(args []string, out io.Writer) error {
 		if e != nil {
 			return e
 		}
+		rememberTask(*config, *listen, grant.Task.Operation)
 		return json.NewEncoder(out).Encode(map[string]any{"operation": grant.Task.Operation, "app": grant.Task.App, "workflow": file, "expires": grant.Task.Expires, "allowed": grant.Task.Allowed, "autoRecover": grant.Task.AutoRecover, "mcp": mc, "next": "give only this restricted directory to the agent; keep operator credentials separate"})
 	}
 	q := operation.Request{Action: action, Plan: *confirm}
+	if action == "approve" && *confirm == "" {
+		// Show the plan and approve exactly the hash that was shown.
+		if !taskTerminal() {
+			return fmt.Errorf("pass --confirm with the plan hash from sw task review, or run sw task approve in a terminal to review and confirm there")
+		}
+		r, e := operationRequest(c, *id, operation.Request{Action: "review"})
+		if e != nil {
+			return e
+		}
+		if r.Plan == "" || r.Review == nil {
+			return fmt.Errorf("task %s has no plan awaiting approval (state %s)", *id, r.State)
+		}
+		shown, _ := json.MarshalIndent(map[string]any{"app": r.App, "state": r.State, "plan": r.Plan, "review": r.Review}, "", "  ")
+		fmt.Fprintf(out, "%s\nApprove exactly this plan (%s)? Type yes to approve: ", shown, r.Plan)
+		line, _ := bufio.NewReader(taskIn).ReadString('\n')
+		if strings.TrimSpace(line) != "yes" {
+			return fmt.Errorf("not approved; nothing changed")
+		}
+		q.Plan = r.Plan
+	}
 	if action == "stage-image" {
 		q.Action = "stage"
 		q.Image = *image
