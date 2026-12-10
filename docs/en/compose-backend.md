@@ -24,7 +24,7 @@ sw compose serve --file /srv/shop/compose.yaml --project shop --listen 127.0.0.1
 - Task records are stored in `~/.local/state/shearwater-compose`. You can change this location with `--data-dir`.
 - If you have multiple compose files, repeat `--file` in the same order as `docker compose -f`.
 
-In another terminal, delegate a single service. In Compose mode, pass the project name with `-n`. Running the AI under a different OS account from the operator is recommended. Create the delegation directory inside an exchange directory where it can be handed off between the two accounts:
+In another terminal, delegate a single service. Since alpha.17, `sw task` finds the running `sw compose serve` by itself: `--config-dir`, `--listen` and `-n` (the project name) can be left out when one server is running, and `--id` defaults to the task you created last. The longer form below still works and is what you need with several servers. Running the AI under a different OS account from the operator is recommended. Create the delegation directory inside an exchange directory where it can be handed off between the two accounts:
 
 ```bash
 sudo install -d -o "$USER" -m 0755 /srv/sw-handoff        # One-time setup
@@ -39,7 +39,9 @@ From the AI account, connect using the `work.json` inside that directory with `s
 - **A directory created in the operator's home cannot be handed off.** If you create it under the operator's home (such as `--out ~/agent-web`), the AI account cannot open it (`permission denied`). Moving it elsewhere does not work either because `work.json` records the directory's absolute path. Only create it in the home directory when running the AI under the same account.
 - **Do not add the AI account to the `docker` group.** After handoff, the AI account can only access the delegation directory, not the operator token or the docker socket.
 
-Plan review and approval are the same as in engine mode: `sw task review`, `sw task approve --confirm <hash>`, `sw task stage-image`.
+Plan review and approval are the same as in engine mode: `sw task review`, `sw task approve --confirm <hash>`, `sw task stage-image`. In a terminal, `sw task approve` without `--confirm` shows the plan and approves exactly the hash it showed after you type `yes`.
+
+To see the whole flow first on a throwaway app, run `sw demo`.
 
 ## How It Works
 
@@ -51,7 +53,7 @@ Plan review and approval are the same as in engine mode: `sw task review`, `sw t
 | Duplicate apply protection | Checked using the container's plan hash label and the override file. Even if a response is lost and `continue` is retried, the same plan is not applied twice. |
 | Status reads | Calls the Docker Engine API directly over the Unix socket. |
 | Readiness check | Containers must be running and `healthy` if a healthcheck is defined. The container count must also match the desired replica count. |
-| HTTP evidence | Checks each container IP directly. If the service exposes a host port, checks that port as well. |
+| HTTP evidence | Checks each container IP directly. If the service exposes a host port, checks that port as well. On Docker Desktop the host cannot reach container IPs, so `--replica-checks auto` (default) checks through the published port instead; the service then needs exactly one replica and a published port. `direct` and `published` force a mode. Tested on Linux with `published`; not yet run on a real Docker Desktop. |
 | Failure handling | Failures that leave containers unchanged (such as an image pull failure) close the plan so a recovery plan can be created immediately. Failures where containers partially changed can be finished by retrying `continue` on the same plan, or discarded by the operator. |
 | Manual changes | Running `docker compose up` again without the override drops the labels. The task reports this state as `stale` and does not accept it as the target. |
 

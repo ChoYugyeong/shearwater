@@ -20,6 +20,9 @@ on:
       - internal/operation/**
       - cmd/sw/compose.go
       - cmd/sw/operation.go
+      - cmd/sw/serving.go
+      - cmd/sw/setup.go
+      - hack/install.sh
       - .github/workflows/compose-quickstart.yml
   workflow_dispatch:
   schedule:
@@ -67,7 +70,8 @@ jobs:
           echo "OUT_DIR=$out" >> "$GITHUB_ENV"
           if [ "${{ matrix.source }}" = release ]; then
             # The version the README tells people to install.
-            version=$(grep -oE 'version=v[0-9][^ ]+' README.md | head -1 | cut -d= -f2)
+            version=$(grep -oE 'releases/download/v[0-9][^/]+/install\.sh' README.md | head -1 | cut -d/ -f3)
+            [ -n "$version" ] || { echo 'README names no install.sh release'; exit 1; }
             python3 hack/compose-quickstart-check.py --release "$version" --out "$out"
           else
             python3 hack/compose-quickstart-check.py --sw dist/sw --out "$out"
