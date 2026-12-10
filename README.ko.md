@@ -15,7 +15,7 @@ AI 에이전트가 MCP로 서버를 바꿀 수 있게 됐지만, Docker 소켓�
 - **"리비전 N 이후 바뀐 것과 누가 바꿨는지":** `sw changes --since N`과 MCP `sw_changes`가 바뀐 필드 요약(Secret 값은 숨김), 행위자(사람·에이전트·노드·작업), 접힌 status/하트비트 건수를 돌려줘요(자체 런타임).
 - **재시도 여부를 말하는 오류:** `CODE retry=safe|unsafe|never`와 힌트로 에이전트가 다시 시도할지, 먼저 확인할지, 멈출지 바로 판단해요.
 
-[Docker Compose로 시작하기](#docker-compose로-시작하기) · [자체 런타임으로 시작하기](#자체-런타임으로-시작하기) · [alpha.16 이후 추가](#alpha16-이후-추가된-것-아직-미출시) · [측정 결과](#측정-결과)
+[1분 만에 해 보기](#1분-만에-해-보기) · [Docker Compose로 시작하기](#docker-compose로-시작하기) · [자체 런타임으로 시작하기](#자체-런타임으로-시작하기) · [alpha.17에서 새로 생긴 것](#alpha17에서-새로-생긴-것) · [측정 결과](#측정-결과)
 
 <p align="center">
   <img src="docs/media/broken-update-caught.gif" width="576" alt="에이전트의 v2 업데이트가 승인을 기다렸다가 승인 뒤 검증을 통과해요. 다음 이미지는 HTTP 200을 돌려주지만 기대한 문구가 없어서 서버가 healthy 대신 http_failed로 보고하고, 복구는 마지막으로 검증된 이미지로 돌아가요.">
@@ -37,6 +37,19 @@ AI 에이전트가 MCP로 서버를 바꿀 수 있게 됐지만, Docker 소켓�
 
 </details>
 
+## 1분 만에 해 보기
+
+Docker(Engine 또는 Desktop)가 있는 Linux·macOS·WSL에서 돼요(amd64, arm64).
+
+```bash
+curl -fsSL https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/install.sh | sh
+sw demo
+```
+
+`sw demo`는 쓰고 버릴 Compose 앱을 띄우고, 그 앞에 실제 `sw compose serve`를 세운 다음, AI 클라이언트가 받는 것과 같은 MCP 도구로 에이전트 역할을 대본대로 실행해요. 업데이트는 승인을 기다리고, HTTP 200은 돌려주지만 엉뚱한 이미지는 `http_failed`로 보고되고, 복구는 마지막으로 검증된 이미지로 돌아가요. 작은 이미지 세 개를 받은 뒤로는 30초쯤 걸리고, 끝나면 전부 지워요(`--keep`을 주면 켜 둔 채로 내 에이전트를 붙여 볼 수 있어요). 설치 스크립트는 내려받은 파일을 릴리스의 `SHA256SUMS`와 대조하고, 홈 폴더 아래에만 쓰고, `~/.local/bin/sw` 링크를 만들어요.
+
+Docker Desktop(macOS, WSL 통합을 쓰는 Windows)에서는 호스트가 컨테이너 주소에 닿지 못해서 공개한 포트로 검사하고, 맡기는 서비스는 사본이 정확히 하나여야 해요. 이 방식은 Linux에서 시험했고, macOS용 빌드 자체는 아직 Mac에서 돌려 보지 못했어요.
+
 ### 다른 방법과 무엇이 다른가요?
 
 - **플랫폼의 MCP 서버(Coolify, Dokploy)**: 에이전트가 팀의 여러 앱에 걸쳐 플랫폼 API를 부를 수 있어요. Shearwater는 에이전트를 기한이 있는 앱 하나로 묶고, 해시로 검토하는 계획에서 멈추고, 결과를 확인한 뒤에야 성공을 보고해요.
@@ -45,39 +58,27 @@ AI 에이전트가 MCP로 서버를 바꿀 수 있게 됐지만, Docker 소켓�
 
 ## Docker Compose로 시작하기
 
-Docker와 `docker compose` 플러그인이 있는 Linux amd64 서버, 그리고 `docker` 그룹에 속한 운영자 계정이 필요해요. root는 필요 없고, Shearwater는 containerd나 compose 파일을 바꾸지 않아요. 이 단계는 바뀔 때마다 새 GitHub 호스팅 VM에서 공개 릴리스로 그대로 돌려 봐요. 설치는 약 2초, 위임 뒤 첫 승인 업데이트가 검증되기까지 약 3.5초 걸렸어요(3회 실행). [빠른 시작 검사](.github/workflows/compose-quickstart.yml)
+Docker와 `docker compose` 플러그인이 있는 Linux 서버(amd64 또는 arm64), 그리고 `docker` 그룹에 속한 운영자 계정이 필요해요. root는 필요 없고, Shearwater는 containerd나 compose 파일을 바꾸지 않아요. 이 단계는 바뀔 때마다 새 GitHub 호스팅 VM에서 공개 릴리스로 그대로 돌려 봐요. alpha.16에서는 위임 뒤 첫 승인 업데이트가 검증되기까지 약 3.5초 걸렸어요(3회 실행). [빠른 시작 검사](.github/workflows/compose-quickstart.yml)
 
-**1. `sw` 설치.** 빈 임시 폴더에 설치 도우미를 받고 체크섬을 확인한 뒤, 이 버전을 전용 폴더에 설치해요.
+**1. `sw` 설치.** 설치 스크립트가 묶음의 체크섬을 확인하고 이 버전을 홈 폴더 아래에 설치해요.
 
 ```bash
-(
-  set -eu
-  version=v0.1.0-alpha.16
-  release="https://github.com/ChoYugyeong/shearwater/releases/download/$version"
-  download_dir=$(mktemp -d)
-  cd "$download_dir"
-  curl -fsSLO "$release/install.py"
-  curl -fsSLO "$release/SHA256SUMS"
-  sha256sum --check --strict --ignore-missing SHA256SUMS
-  python3 install.py --version "$version" --apply
-  "$HOME/.local/share/shearwater/$version/sw" version
-)
+curl -fsSL https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/install.sh | sh
 ```
 
-출력이 `sw 0.1.0-alpha.16`로 시작하면 돼요. 아래 명령은 `sw`가 `PATH`에 있다고 가정해요.
+출력이 `sw 0.1.0-alpha.17`로 끝나면 돼요. `~/.local/bin`이 `PATH`에 없으면 설치 스크립트가 쓸 전체 경로를 알려 줘요. 스크립트를 먼저 읽어 보려면 내려받은 뒤 `sh install.sh`로 실행해요.
 
 **2. Compose 프로젝트 하나 앞에 Shearwater 띄우기.** 계속 켜 두세요.
 
 ```bash
-sw compose serve --file /srv/shop/compose.yaml --project shop --listen 127.0.0.1:16444
+sw compose serve --file /srv/shop/compose.yaml --project shop
 ```
 
-**3. 서비스 하나를 에이전트에게 맡기기.** 이 예시는 `web` 서비스의 업데이트와 복구를 허용하고, 응답에 `Welcome`이 들어 있어야 통과로 봐요. 에이전트는 다른 OS 계정에서 돌리는 걸 권장해서, 넘겨줄 폴더를 홈 밖에 만들어요.
+**3. 서비스 하나를 에이전트에게 맡기기.** 이 예시는 `web` 서비스의 업데이트와 복구를 허용하고, 응답에 `Welcome`이 들어 있어야 통과로 봐요. 에이전트는 다른 OS 계정에서 돌리는 걸 권장해서, 넘겨줄 폴더를 홈 밖에 만들어요. `sw task`는 실행 중인 서버를 스스로 찾아요. 서버가 여러 개면 `--listen`을 붙여요.
 
 ```bash
 sudo install -d -o "$USER" -m 0755 /srv/sw-handoff   # 처음 한 번만
-sw task create --config-dir ~/.config/shearwater-compose --listen 127.0.0.1:16444 \
-  -n shop --name web --port 80 --allow update,recover --expect-body "Welcome" \
+sw task create --name web --port 80 --allow update,recover --expect-body "Welcome" \
   --out /srv/sw-handoff/web --ttl 2h
 ```
 
@@ -87,13 +88,14 @@ sw task create --config-dir ~/.config/shearwater-compose --listen 127.0.0.1:1644
 sw mcp --workflow=/srv/sw-handoff/web/work.json --allow-write
 ```
 
-**5. 제안을 검토하고 승인하기.** 에이전트의 계획이 `awaiting_approval`로 돌아오면, 운영자 터미널에서 확인하고 정확한 해시로 승인해요. 에이전트가 이어서 실행하면 HTTP 증거를 읽을 수 있어요.
+**5. 제안을 검토하고 승인하기.** 에이전트의 계획이 `awaiting_approval`로 돌아오면 운영자 터미널에서 `sw task approve`를 실행해요. 계획을 보여 주고, `yes`를 입력하면 보여 준 바로 그 해시를 승인해요. 에이전트가 이어서 실행하면 HTTP 증거를 읽을 수 있어요.
 
 ```bash
-sw task review  --config-dir ~/.config/shearwater-compose --listen 127.0.0.1:16444 --id=OPERATION_ID
-sw task approve --config-dir ~/.config/shearwater-compose --listen 127.0.0.1:16444 --id=OPERATION_ID --confirm=EXACT_PLAN_HASH
-sw task evidence --config-dir ~/.config/shearwater-compose --listen 127.0.0.1:16444 --id=OPERATION_ID
+sw task approve
+sw task evidence
 ```
+
+둘 다 마지막에 만든 작업을 써요. 다른 작업은 `--id`로 지정해요. 스크립트에서 쓰거나, 먼저 `sw task review`로 본 계획을 승인할 때는 `--confirm=정확한_계획_해시`를 줘요.
 
 Compose는 업데이트할 때 컨테이너를 새로 만들어서 짧게 끊길 수 있어요. 무중단 롤링이 필요하면 아래 자체 런타임을 쓰세요. compose 파일 여러 개, 에이전트 계정 분리, 실패 처리는 [Compose 안내](docs/compose-backend.md)에 있어요.
 
@@ -101,9 +103,9 @@ Compose는 업데이트할 때 컨테이너를 새로 만들어서 짧게 끊길
 
 Shearwater에는 서버 한 대나 여러 대(컨트롤 플레인과 워커)에서 도는 작은 런타임도 있어요. Kubernetes API 일부(Pod, Deployment, Service, Secret, RBAC, Ingress, 볼륨, NetworkPolicy)를 직접 구현해서 `kubectl`을 그대로 쓸 수 있고, `k8s.io` 패키지는 하나도 가져오지 않아요. 들어오면 CI가 빌드를 실패시켜요. 롤링 업데이트(아래 측정에서 실패 요청 0건)와 내장 공개 HTTPS 진입점이 더해져요. containerd, runc, 네트워크 도구, 관리자 권한이 필요해요. [설치 준비](docs/install.md)
 
-새 Ubuntu·Debian 서버라면 `sudo python3 install.py --version v0.1.0-alpha.16 --host --apply`가 containerd·runc가 없을 때 설치하고 systemd 서비스를 시작해요. 그다음 `sw setup`으로 인증 정보를 준비하고 첫 앱 안내를 따라가세요. [인증 정보 준비](docs/onboarding.md) · [첫 웹 앱 실행](docs/first-try.md)
+새 Ubuntu·Debian 서버라면 `sudo python3 install.py --version v0.1.0-alpha.17 --host --apply`가 containerd·runc가 없을 때 설치하고 systemd 서비스를 시작해요. 그다음 `sw setup`으로 인증 정보를 준비하고 첫 앱 안내를 따라가세요. [인증 정보 준비](docs/onboarding.md) · [첫 웹 앱 실행](docs/first-try.md)
 
-**v0.1.0-alpha.16 내려받기** · [설치 도우미](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.16/install.py) · [Linux amd64 묶음](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.16/shearwater-v0.1.0-alpha.16-linux-amd64.tar.gz) · [SHA256SUMS](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.16/SHA256SUMS)
+**v0.1.0-alpha.17 내려받기** · [install.sh](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/install.sh) · [install.py](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/install.py) · Linux [amd64](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/shearwater-v0.1.0-alpha.17-linux-amd64.tar.gz) / [arm64](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/shearwater-v0.1.0-alpha.17-linux-arm64.tar.gz) · macOS 클라이언트 [arm64](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/shearwater-v0.1.0-alpha.17-darwin-arm64.tar.gz) / [amd64](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/shearwater-v0.1.0-alpha.17-darwin-amd64.tar.gz) · [SHA256SUMS](https://github.com/ChoYugyeong/shearwater/releases/download/v0.1.0-alpha.17/SHA256SUMS)
 
 소스에서 빌드하려면 저장소 루트에서 `. hack/env.sh` 뒤에 `bash hack/build.sh`를 실행해요. [빌드 안내](docs/quickstart.md)
 
@@ -113,21 +115,11 @@ Shearwater에는 서버 한 대나 여러 대(컨트롤 플레인과 워커)에�
 2. **정확한 계획을 승인해요.** 운영자 터미널의 `sw task review`에서 대상, 변경 전후 이미지, 검사 조건을 읽어요. `sw task approve`에 그 계획의 해시를 지정해야 AI가 적용할 수 있어요.
 3. **결과를 확인하고 이어가요.** 서버는 앱 변경과 적용 기록을 SQLite에 함께 저장해요. 모델이 바뀌거나 서버가 재시작돼도 `continue`는 같은 변경을 한 번만 적용해요. 새 Pod 각각과 내부 Service가 HTTP 200 및 지정한 본문 조건을 통과했는지 `sw task evidence`로 확인할 수 있어요.
 
-복구할 때는 이전에 HTTP 검사까지 통과한 이미지로 새 계획을 만들고 다시 승인해요(아래 미출시 변경의 `--auto-recover`로 자동 복구를 미리 허용할 수도 있어요). [위임·승인·복구 명령 예제](docs/agent-operations.md)
-
-## alpha.16 이후 추가된 것 (아직 미출시)
-
-아래 기능은 개발 브랜치에 있으며 공개 `v0.1.0-alpha.16` 내려받기에는 아직 들어 있지 않아요.
-
-- **에이전트 신원 한 번에 만들기 (`sw agent`).** `sw agent add NAME --namespace NS [--client claude|codex|gemini|qwen|all]`로 네임스페이스 제한 kubeconfig, 에이전트 전용 `sw/` 연결 폴더(`admin.token` 제외), MCP 설정, 내장 `skills/shearwater-ops/` 사본, `AGENT.md`를 한 번에 만들고 클라이언트 연결 명령을 출력해요. 네임스페이스 제한 토큰으로 조회·진단·변경 요약·단일 네임스페이스 검증/적용 MCP 도구가 관리자 토큰 폴백 없이 동작해요. [에이전트 신원 안내](docs/agent-identity.md)
-- **리비전 N 이후 변경과 행위자 (`sw changes`, MCP `sw_changes`).** API·노드·작업 쓰기마다 같은 트랜잭션에 행위자(`admin`, 사용자·에이전트 이름, `system:node:NAME`, `task:ID`)와 경로(`kubectl`, `api`, `node`, `task`)를 남겨요. `sw changes --since N`과 `sw_changes`는 바뀐 필드 요약(Secret 값 제외), 접힌 status/하트비트 건수, 다음 커서(`next`)를 돌려줘요.
-- **에이전트 사이 앱 임대 (`sw lease`, `coordination.k8s.io/v1` Lease).** 위임 계획을 저장하면 보유자·의도·만료(최대 15분)가 담긴 `shearwater-app-<앱>` 임대를 잡아요. 다른 작업이 같은 앱을 계획하려 하면 `APP_LEASED retry=safe`와 보유자·만료·의도를 돌려주고, 운영자는 `sw lease list` / `sw lease release`나 `kubectl get leases`로 확인·해제해요. [에이전트 운영 안내](docs/agent-operations.md)
-- **검증 실패 시 자동 복구 (`--auto-recover`).** `sw task create ... --allow update,recover --auto-recover`로 만든 작업은 승인된 업데이트의 첫 확정 검증 실패 시 마지막으로 HTTP 검증을 통과한 고정 이미지로 한 번 자동 복구하고 다시 검증해요. 원래 실패와 복구 결과가 모두 `sw task evidence`에 남아요.
-- **두 번째 컨트롤 플레인과 증인.** `sw node token --control-plane` / `--witness`, `sw join --control-plane` / `--witness`, `sw ha status`. 리더는 동기 상태인 대기 서버가 커밋한 뒤에야 쓰기를 커밋하고, 증인(데이터 없음, 한 표, 워커여도 됨)이 대기 서버의 인계를 허락해요. 서버 세 대 흉내에서 쓰기를 계속 넣는 중에 리더를 SIGKILL로 죽인 QA 한 번에서, 7.4초 뒤 대기 서버가 리더가 됐고 성공 응답을 받은 쓰기 1,868건이 모두 있었고, 앱은 프로브 160번에 모두 답했어요. 서로 다른 실제 서버에서는 아직 확인하지 않았어요. [컨트롤 플레인 두 대 안내](docs/ha.md)
+복구할 때는 이전에 HTTP 검사까지 통과한 이미지로 새 계획을 만들고 다시 승인해요(`--auto-recover`로 자동 복구를 미리 허용할 수도 있어요). [위임·승인·복구 명령 예제](docs/agent-operations.md)
 
 ## 측정 결과
 
-같은 Ubuntu 24.04 VM(2 vCPU · 2,560 MiB)에서 같은 nginx 웹 앱을 시험했어요. alpha.12는 앞선 여섯 회의 기준값이에요. alpha.13은 공개 태그에서 새로 빌드한 배포 파일로 다시 쟀어요. alpha.14·alpha.15·alpha.16에서는 다시 재지 않았어요.
+같은 Ubuntu 24.04 VM(2 vCPU · 2,560 MiB)에서 같은 nginx 웹 앱을 시험했어요. alpha.12는 앞선 여섯 회의 기준값이에요. alpha.13은 공개 태그에서 새로 빌드한 배포 파일로 다시 쟀어요. alpha.14부터 alpha.17까지는 다시 재지 않았어요.
 
 | 측정 항목 | 공개 alpha.12 | 공개 alpha.13 |
 | --- | ---: | ---: |
@@ -148,11 +140,26 @@ Shearwater에는 서버 한 대나 여러 대(컨트롤 플레인과 워커)에�
 
 ## 어떤 환경에 맞나요?
 
-신뢰하는 작은 HTTP 앱을 서버 한 대나 몇 대에서 맡기는 **실험적 알파**예요. 공개된 `v0.1.0-alpha.16`은 IPv4·TCP ClusterIP를 지원하고 컨트롤 플레인은 한 대(고가용성 없음)예요(개발 브랜치에 대기 컨트롤 플레인 + 증인이 있고, 지금까지는 서버 흉내에서만 확인했어요). 선택 기능인 공개 진입점이 주석을 단 Service의 TLS를 맡지만, 공개 도메인 연결과 로그인은 따로 확인해야 하고, 이미지 복구에는 DB 데이터 복원이 포함되지 않아요. `securityContext`는 Pod Security로 검사할 수 있지만 컨테이너는 런타임 기본 보안 설정으로 돌아요. RBAC·쿼터·NetworkPolicy로 사용자를 나누지만, 악의적인 사용자를 막도록 단단히 검증하지는 않았어요. [호환표](docs/compatibility.md)
+신뢰하는 작은 HTTP 앱을 서버 한 대나 몇 대에서 맡기는 **실험적 알파**예요. IPv4·TCP ClusterIP를 지원해요. 대기 컨트롤 플레인과 증인은 alpha.17부터 있고, 지금까지는 서버 흉내에서만 확인했어요. 선택 기능인 공개 진입점이 주석을 단 Service의 TLS를 맡지만, 공개 도메인 연결과 로그인은 따로 확인해야 하고, 이미지 복구에는 DB 데이터 복원이 포함되지 않아요. `securityContext`는 Pod Security로 검사할 수 있지만 컨테이너는 런타임 기본 보안 설정으로 돌아요. RBAC·쿼터·NetworkPolicy로 사용자를 나누지만, 악의적인 사용자를 막도록 단단히 검증하지는 않았어요. [호환표](docs/compatibility.md)
 
 이미 Docker Compose로 앱 몇 개를 돌리고 있다면 Compose는 그대로 두고 그 앞에 Shearwater를 붙이세요. 검증된 고가용성 컨트롤 플레인, 네트워크 스토리지, Helm, 전체 Kubernetes API가 필요하면 Kubernetes나 K3s를 살펴보세요. [도구별 용도 비교](docs/choosing-shearwater.md)
 
 ## 릴리스 기록
+
+### alpha.17에서 새로 생긴 것
+
+- **`sw demo`.** 명령 하나로 쓰고 버릴 Compose 앱과 대본 에이전트를 띄워 전체 흐름을 내 PC에서 보여 줘요. [1분 만에 해 보기](#1분-만에-해-보기)
+- **한 줄 설치, arm64, macOS 클라이언트.** `install.sh`가 root 없이 한 사용자용으로 설치해요. 릴리스에 Linux arm64와, 클라이언트 명령(`demo`, `compose serve`, `task`, `mcp`)의 macOS 빌드가 들어가요. 런타임 자체는 계속 Linux 전용이에요.
+- **짧아진 운영자 명령.** `sw task`가 실행 중인 `sw compose serve`를 찾아서 `--config-dir`·`--listen`·`-n`이 필요 없고, `--id`를 빼면 마지막에 만든 작업을 써요. `sw task approve`는 터미널에서 계획을 보여 주고 `yes`를 입력하면 보여 준 바로 그 해시를 승인해요. 터미널이 아니면 여전히 `--confirm`이 필요해요.
+- **Docker Desktop.** Docker가 컨테이너를 가상 머신 안에 두는 환경에서는 `sw compose serve`가 서비스를 공개한 포트로 검사해요(`--replica-checks`, 서비스당 사본 하나).
+- **에이전트 신원 한 번에 만들기 (`sw agent`).** `sw agent add NAME --namespace NS [--client claude|codex|gemini|qwen|all]`로 네임스페이스 제한 kubeconfig, 에이전트 전용 `sw/` 연결 폴더(`admin.token` 제외), MCP 설정, 내장 `skills/shearwater-ops/` 사본, `AGENT.md`를 한 번에 만들고 클라이언트 연결 명령을 출력해요. 네임스페이스 제한 토큰으로 조회·진단·변경 요약·단일 네임스페이스 검증/적용 MCP 도구가 관리자 토큰 폴백 없이 동작해요. [에이전트 신원 안내](docs/agent-identity.md)
+- **리비전 N 이후 변경과 행위자 (`sw changes`, MCP `sw_changes`).** API·노드·작업 쓰기마다 같은 트랜잭션에 행위자(`admin`, 사용자·에이전트 이름, `system:node:NAME`, `task:ID`)와 경로(`kubectl`, `api`, `node`, `task`)를 남겨요. `sw changes --since N`과 `sw_changes`는 바뀐 필드 요약(Secret 값 제외), 접힌 status/하트비트 건수, 다음 커서(`next`)를 돌려줘요.
+- **에이전트 사이 앱 임대 (`sw lease`, `coordination.k8s.io/v1` Lease).** 위임 계획을 저장하면 보유자·의도·만료(최대 15분)가 담긴 `shearwater-app-<앱>` 임대를 잡아요. 다른 작업이 같은 앱을 계획하려 하면 `APP_LEASED retry=safe`와 보유자·만료·의도를 돌려주고, 운영자는 `sw lease list` / `sw lease release`나 `kubectl get leases`로 확인·해제해요. [에이전트 운영 안내](docs/agent-operations.md)
+- **검증 실패 시 자동 복구 (`--auto-recover`).** `sw task create ... --allow update,recover --auto-recover`로 만든 작업은 승인된 업데이트의 첫 확정 검증 실패 시 마지막으로 HTTP 검증을 통과한 고정 이미지로 한 번 자동 복구하고 다시 검증해요. 원래 실패와 복구 결과가 모두 `sw task evidence`에 남아요.
+- **두 번째 컨트롤 플레인과 증인.** `sw node token --control-plane` / `--witness`, `sw join --control-plane` / `--witness`, `sw ha status`. 리더는 동기 상태인 대기 서버가 커밋한 뒤에야 쓰기를 커밋하고, 증인(데이터 없음, 한 표, 워커여도 됨)이 대기 서버의 인계를 허락해요. 서버 세 대 흉내에서 쓰기를 계속 넣는 중에 리더를 SIGKILL로 죽인 QA 한 번에서, 7.4초 뒤 대기 서버가 리더가 됐고 성공 응답을 받은 쓰기 1,868건이 모두 있었고, 앱은 프로브 160번에 모두 답했어요. 서로 다른 실제 서버에서는 아직 확인하지 않았어요. [컨트롤 플레인 두 대 안내](docs/ha.md)
+- **작은 수정.** 하위 명령의 `--help`, 공개 진입점 주소와 ACME 설정을 저장하기 전에 검사, 설치 도우미와 인증서 갱신 보정, 컨테이너를 아직 시작하지 못한 Pod의 진단 문구.
+
+에이전트 기능은 QA 서버에서 처음부터 끝까지, 대기 컨트롤 플레인은 서버 세 대 흉내에서 확인했어요. `sw demo`·설치 스크립트·공개 포트 검사 방식은 Linux(amd64)에서 돌려 봤어요. arm64와 macOS 빌드는 교차 빌드한 것이고 그런 기기에서는 아직 돌려 보지 못했어요. [릴리스 기록](docs/releases.md)
 
 ### alpha.16에서 새로 생긴 것
 
@@ -177,7 +184,7 @@ Shearwater에는 서버 한 대나 여러 대(컨트롤 플레인과 워커)에�
 - **기존 Docker Compose 앱.** `sw compose serve`를 Compose 프로젝트 앞에 띄우면 서비스 하나를 같은 위임·승인·HTTP 증거 흐름으로 맡길 수 있어요. compose 파일은 고치지 않아요. [Compose 안내](docs/compose-backend.md)
 - **공개 HTTPS 진입점.** Service에 `shearwater.io/public-host` 주석을 달고 `sw edge enable`을 켜면 80·443 포트로 내보내요. 인증서는 ACME(HTTP-01)로 받아요. [공개 진입점 안내](docs/public-entry.md)
 - **Secret.** 컨테이너가 `env[].valueFrom.secretKeyRef`와 `envFrom[].secretRef`로 값을 읽어요. 값은 base64로 저장할 뿐 암호화하지 않아요.
-- **새 서버를 한 번에.** 새 Ubuntu·Debian 서버에서 `sudo python3 install.py --version v0.1.0-alpha.16 --host --apply`를 실행하면, containerd가 없을 때만 containerd·runc를 설치하고 IPv4 전달을 켠 뒤 systemd 서비스를 시작해요. [설치 안내 0절](docs/install.md)
+- **새 서버를 한 번에.** 새 Ubuntu·Debian 서버에서 `sudo python3 install.py --version 버전 --host --apply`를 실행하면, containerd가 없을 때만 containerd·runc를 설치하고 IPv4 전달을 켠 뒤 systemd 서비스를 시작해요. [설치 안내 0절](docs/install.md)
 
 이 기능들은 이 PC의 격리된 시험 환경과 새로 만든 로컬 Ubuntu VM에서 확인했어요. 실제 kubectl, 실제 Docker Compose, ACME 시험용 서버 Pebble을 썼어요. 공인 서버와 실제 Let's Encrypt 인증서로는 아직 확인하지 않았어요. [릴리스 기록](docs/releases.md)
 

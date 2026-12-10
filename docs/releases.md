@@ -1,5 +1,33 @@
 # 릴리스와 버전 확인
 
+## v0.1.0-alpha.17
+
+써 보기 쉽게 만든 릴리스야. alpha.16 뒤에 main에 쌓여 있던 에이전트 기능과 대기 컨트롤 플레인도 함께 들어가.
+
+- **`sw demo`.** 명령 하나로 쓰고 버릴 Compose 앱, 그 앞의 실제 `sw compose serve`, 대본대로 움직이는 에이전트(위임된 MCP 도구를 그대로 호출)를 띄워. 업데이트가 승인을 기다리고, HTTP 200은 주지만 엉뚱한 이미지가 `http_failed`로 잡히고, 복구가 마지막 검증 이미지로 돌아가는 걸 보여 준 뒤 전부 지워(`--keep`은 남겨 둬). 이미지는 다이제스트로 고정했어.
+- **한 줄 설치 `install.sh`.** `curl -fsSL …/install.sh | sh`. OS와 CPU에 맞는 묶음을 받아 릴리스의 `SHA256SUMS`와 대조하고, 홈 폴더 아래에 설치하고, `~/.local/bin/sw` 링크를 만들어(자기 링크만 바꿔). root는 필요 없어. `install.py`도 arm64 묶음을 받아. 서버 런타임 설치(`install.py --host`)는 그대로야.
+- **Linux arm64, macOS 클라이언트.** 릴리스에 `linux-arm64`, `darwin-arm64`, `darwin-amd64` 묶음이 추가돼. macOS 빌드는 `demo`·`compose serve`·`task`·`mcp`·`chat` 같은 클라이언트 명령만 되고, `sw up`·`sw node` 같은 런타임 명령은 Linux 전용이라고 답해.
+- **짧아진 `sw task`.**
+  - `sw compose serve`가 실행 중인 동안 자기 주소와 설정 폴더를 기록해 둬서, `sw task`가 `--config-dir`·`--listen` 없이 그 서버를 찾아. 서버가 둘 이상이면 `--listen`을 요구해. `-n`을 빼면 그 서버의 Compose 프로젝트를 써.
+  - `--id`를 빼면 마지막에 `sw task create`로 만든 작업을 쓰고, 어떤 작업인지 알려 줘.
+  - `sw task approve`를 `--confirm` 없이 터미널에서 실행하면 계획을 보여 주고 `yes`를 입력했을 때 보여 준 바로 그 해시를 승인해. 터미널이 아니면 `--confirm`이 있어야 해(스크립트와 에이전트는 예전처럼 해시를 명시해야 해).
+  - 예전의 긴 형태는 그대로 동작해.
+- **Docker Desktop에서 공개 포트로 검사.** Docker가 컨테이너를 가상 머신 안에 두면 호스트가 컨테이너 주소에 닿지 못해. `sw compose serve --replica-checks auto`(기본)가 이를 알아채고 서비스를 공개한 호스트 포트로 검사해. 포트 하나로는 컨테이너 하나만 증명할 수 있어서 사본이 정확히 하나이고 포트를 공개한 서비스만 받아. `direct`·`published`로 강제할 수 있어. 기본 Docker 소켓은 `DOCKER_HOST`와 Docker Desktop의 사용자별 소켓을 따라가.
+- **에이전트 신원 `sw agent`**, **변경 기록 `sw changes`**(MCP `sw_changes`), **앱 임대 `sw lease`**, **`--auto-recover`**, **대기 컨트롤 플레인과 증인**(`sw ha status`). 자세한 건 README의 alpha.17 항목과 [고가용성](ha.md)을 봐.
+- **작은 수정.** `task`·`workflow`·`service`·`compose`·`edge`의 `--help`와 알 수 없는 하위 명령 거절, 공개 진입점 주소·ACME 디렉터리·CA 파일을 저장 전에 검사, `sw up` 실패 때 이번 시작의 마지막 로그 줄만 표시, 설치 도우미가 저장된 forwarding 설정을 다시 적용하고 릴리스 링크를 한 번에 교체, ACME nonce 오류 처리, 갱신 인증서를 시작 시각에 맞춰 활성화, 컨테이너 상태가 없는 Pod의 진단.
+
+**업데이트:** 서버 실행 파일을 교체한 뒤 다음 세 곳의 버전을 확인해. 컨트롤 플레인을 한 대로 쓰는 기존 서버는 그대로 동작해.
+- `sw version`: `0.1.0-alpha.17`
+- 서버 `/version`의 `gitVersion`: `v1.36.0+shearwater.0.1.0-alpha.17`
+- Node의 `kubeletVersion`: `v1.36.0+shearwater.0.1.0-alpha.17`
+
+**확인한 범위:**
+- 단위·API 시험 전체와 Linux·macOS 대상 `go vet`.
+- `sw demo`: 격리된 QA 환경의 실제 Docker·Compose에서 직접 검사 방식과 공개 포트 방식 모두 여섯 장면 통과, 끝난 뒤 남은 컨테이너 없음.
+- `install.sh`: 가짜 릴리스 폴더로 새 설치, 다시 실행, 체크섬 불일치 거절, 남의 `sw` 파일 보존.
+- arm64와 macOS 빌드는 교차 빌드만 했어. 실제 arm64 서버, 실제 Mac, 실제 Docker Desktop에서는 아직 돌려 보지 못했어.
+- 대기 컨트롤 플레인은 서버 세 대 흉내에서만 확인했어. README의 업데이트·밀도 측정값은 alpha.13에서 잰 것이야.
+
 ## v0.1.0-alpha.16
 
 - **여러 서버.** 컨트롤 플레인 한 대에 워커를 붙여 써. [여러 서버](multi-node.md)
