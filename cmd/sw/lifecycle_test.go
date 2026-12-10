@@ -5,7 +5,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -96,4 +98,30 @@ func TestDownDoesNotStopUnknownListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
+}
+
+func TestLastLogLineSkipsBlankLinesPreservesUTF8AndRespectsOffset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.log")
+	prev := "previous failure\n"
+	korean := strings.Repeat("한글오류", 40) // 480 UTF-8 bytes
+	content := prev + korean + "\n   \t\n\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := lastLogLine(path)
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "...") || len(got) > 303 {
+		t.Fatalf("lastLogLine broke UTF-8 or length: valid=%v len=%d %q", utf8.ValidString(got), len(got), got)
+	}
+	if strings.Contains(got, "previous") {
+		t.Fatalf("expected final non-blank line, got %q", got)
+	}
+
+	// Only previous content exists before current start offset: must return "".
+	if err := os.WriteFile(path, []byte(prev+"   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if since := lastLogLineSince(path, int64(len(prev))); since != "" {
+		t.Fatalf("expected empty string when only whitespace after offset, got %q", since)
+	}
 }

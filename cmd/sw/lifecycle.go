@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -391,6 +392,10 @@ func upWith(o opsOptions) error {
 		return err
 	}
 	defer logFile.Close()
+	var logOffset int64
+	if info, err := logFile.Stat(); err == nil {
+		logOffset = info.Size()
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -424,7 +429,7 @@ func upWith(o opsOptions) error {
 		select {
 		case err := <-done:
 			detail := fmt.Sprintf("server stopped during startup: %v", err)
-			if reason := lastLogLine(logPath); reason != "" {
+			if reason := lastLogLineSince(logPath, logOffset); reason != "" {
 				detail += ": " + reason
 			}
 			return opsError("RUNTIME_ERROR", "safe", detail, "read "+logPath+" and run sw doctor with the same flags")
@@ -765,24 +770,48 @@ func preflight(o opsOptions) error {
 // lastLogLine returns the final non-empty line of the server log, bounded and
 // printable, so a failed start names its reason without opening the file.
 func lastLogLine(path string) string {
+	return lastLogLineSince(path, 0)
+}
+
+func lastLogLineSince(path string, minOffset int64) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Size() > 4096 {
-		f.Seek(-4096, io.SeekEnd)
+	info, err := f.Stat()
+	if err != nil || info.Size() <= minOffset {
+		return ""
+	}
+	start := max(minOffset, info.Size()-4096)
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
 	}
 	b, _ := io.ReadAll(io.LimitReader(f, 4096))
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	line := strings.Map(func(r rune) rune {
+	lines := strings.Split(string(b), "\n")
+	line := ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed != "" {
+			line = trimmed
+			break
+		}
+	}
+	if line == "" {
+		return ""
+	}
+	line = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
 		return r
-	}, strings.TrimSpace(lines[len(lines)-1]))
+	}, line)
 	if len(line) > 300 {
-		line = line[:300] + "..."
+		end := 300
+		for end > 0 && !utf8.RuneStart(line[end]) {
+			end--
+		}
+		line = line[:end] + "..."
 	}
 	return line
 }
