@@ -208,3 +208,47 @@ func TestLastLogLineNamesTheStartupFailure(t *testing.T) {
 		t.Fatalf("unexpected reason %q", got)
 	}
 }
+
+func TestEdgeValidationAndHelp(t *testing.T) {
+	var out bytes.Buffer
+	if err := runEdge([]string{"-h"}, &out); err != nil || !strings.Contains(out.String(), "usage: sw edge") {
+		t.Fatalf("edge -h failed: %v %q", err, out.String())
+	}
+
+	dir := t.TempDir()
+	data := t.TempDir()
+	badCA := filepath.Join(dir, "bad-ca.pem")
+	if err := os.WriteFile(badCA, []byte("not a pem cert"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"wildcard port conflict", []string{"enable", "--config-dir", dir, "--http", ":80", "--https", "0.0.0.0:80", "--agree-tos"}, "different ports"},
+		{"staging and directory", []string{"enable", "--config-dir", dir, "--agree-tos", "--staging", "--acme-directory", "https://example.com/dir"}, "not both"},
+		{"invalid directory url", []string{"enable", "--config-dir", dir, "--agree-tos", "--acme-directory", "ftp://example.com/dir"}, "HTTP or HTTPS URL"},
+		{"missing ca file", []string{"enable", "--config-dir", dir, "--agree-tos", "--acme-ca", filepath.Join(dir, "missing.pem")}, "read --acme-ca"},
+		{"invalid ca file", []string{"enable", "--config-dir", dir, "--agree-tos", "--acme-ca", badCA}, "no PEM certificate"},
+		{"extra arg enable", []string{"enable", "--config-dir", dir, "--https=off", "extra"}, "unexpected"},
+		{"extra arg disable", []string{"disable", "--config-dir", dir, "extra"}, "unexpected"},
+		{"extra arg status", []string{"status", "--config-dir", dir, "--data-dir", data, "extra"}, "unexpected"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out.Reset()
+			err := runEdge(tc.args, &out)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	// Case-insensitive --https=OFF must succeed.
+	out.Reset()
+	if err := runEdge([]string{"enable", "--config-dir", dir, "--https=OFF"}, &out); err != nil {
+		t.Fatalf("case-insensitive --https=OFF failed: %v", err)
+	}
+}

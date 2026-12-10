@@ -17,9 +17,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -58,28 +61,60 @@ func readEdgeConfig(configDir string) (edgeConfig, error) {
 	return c, nil
 }
 
+func parseEdgeAddr(addr string) (host string, port int, err error) {
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", 0, fmt.Errorf("public address %q must be [host]:port, such as :80", addr)
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 65535 {
+		return "", 0, fmt.Errorf("public address %q must use port 0..65535", addr)
+	}
+	return h, n, nil
+}
+
+func isWildcardHost(h string) bool {
+	return h == "" || h == "0.0.0.0" || h == "::"
+}
+
+func sameOrWildcardHost(a, b string) bool {
+	return a == b || isWildcardHost(a) || isWildcardHost(b)
+}
+
 func (c edgeConfig) validate() error {
-	addrs := []string{c.HTTP}
+	httpHost, httpPort, err := parseEdgeAddr(c.HTTP)
+	if err != nil {
+		return err
+	}
 	if c.HTTPS != "" {
-		addrs = append(addrs, c.HTTPS)
-	}
-	for _, addr := range addrs {
-		if _, _, err := net.SplitHostPort(addr); err != nil {
-			return fmt.Errorf("public address %q must be [host]:port, such as :80", addr)
+		httpsHost, httpsPort, err := parseEdgeAddr(c.HTTPS)
+		if err != nil {
+			return err
 		}
-	}
-	if c.HTTP == c.HTTPS {
-		return errors.New("public HTTP and HTTPS need different ports")
-	}
-	if c.HTTPS != "" && !c.ACME.AgreeTOS {
-		return errors.New("HTTPS certificates come from an ACME authority; read its subscriber agreement and pass --agree-tos, or use --https=off")
+		if c.HTTP == c.HTTPS || (httpPort != 0 && httpPort == httpsPort && sameOrWildcardHost(httpHost, httpsHost)) {
+			return errors.New("public HTTP and HTTPS need different ports")
+		}
+		if !c.ACME.AgreeTOS {
+			return errors.New("HTTPS certificates come from an ACME authority; read its subscriber agreement and pass --agree-tos, or use --https=off")
+		}
+		if c.ACME.Directory != "" {
+			u, err := url.Parse(c.ACME.Directory)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("ACME directory %q must be an HTTP or HTTPS URL", c.ACME.Directory)
+			}
+		}
 	}
 	return nil
 }
 
 func runEdge(args []string, out io.Writer) error {
+	const edgeUsage = "usage: sw edge enable|disable|status [flags]\n"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		_, err := io.WriteString(out, edgeUsage)
+		return err
+	}
 	if len(args) == 0 {
-		return errors.New("usage: sw edge enable|disable|status [flags]")
+		return fmt.Errorf("%s", strings.TrimSpace(edgeUsage))
 	}
 	fs := flag.NewFlagSet("sw edge "+args[0], flag.ContinueOnError)
 	configDir := fs.String("config-dir", defaultConfigDir, "directory with the server's configuration")
@@ -96,13 +131,33 @@ func runEdge(args []string, out io.Writer) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return errors.New("unexpected sw edge enable arguments")
+		}
 		c := edgeConfig{Enabled: true, HTTP: *httpAddr, HTTPS: *httpsAddr}
-		if *httpsAddr == "off" {
+		if strings.EqualFold(*httpsAddr, "off") {
 			c.HTTPS = ""
 		} else {
+			if *staging && *directory != "" {
+				return errors.New("pass either --staging or --acme-directory, not both")
+			}
 			c.ACME.Email, c.ACME.AgreeTOS, c.ACME.Directory, c.ACME.CA = *email, *agree, *directory, *ca
-			if *staging && c.ACME.Directory == "" {
+			if *staging {
 				c.ACME.Directory = acme.LetsEncryptStaging
+			}
+			if c.ACME.CA != "" {
+				absCA, err := filepath.Abs(c.ACME.CA)
+				if err != nil {
+					return err
+				}
+				pemRoots, err := os.ReadFile(absCA)
+				if err != nil {
+					return fmt.Errorf("read --acme-ca: %w", err)
+				}
+				if !x509.NewCertPool().AppendCertsFromPEM(pemRoots) {
+					return fmt.Errorf("%s holds no PEM certificate", absCA)
+				}
+				c.ACME.CA = absCA
 			}
 		}
 		if err := c.validate(); err != nil {
@@ -126,6 +181,9 @@ func runEdge(args []string, out io.Writer) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() != 0 {
+			return errors.New("unexpected sw edge disable arguments")
+		}
 		c, err := readEdgeConfig(*configDir)
 		if err != nil {
 			return err
@@ -141,6 +199,9 @@ func runEdge(args []string, out io.Writer) error {
 		asJSON := fs.Bool("json", false, "print the raw status")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("unexpected sw edge status arguments")
 		}
 		c, err := readEdgeConfig(*configDir)
 		if err != nil {
