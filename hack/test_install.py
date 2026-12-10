@@ -51,11 +51,15 @@ class InstallerTests(unittest.TestCase):
 
 
 class FakeSystem(install.System):
-    def __init__(self, files=None, tools=(), packages=(), euid=0):
+    def __init__(self, files=None, tools=(), packages=(), euid=0, links=None):
         self.files = {'/etc/os-release': 'ID=ubuntu\nVERSION_ID="24.04"\n', '/run/systemd/system': '',
                       '/proc/sys/net/ipv4/ip_forward': '0\n'}
         self.files.update(files or {})
+        self.links = dict(links or {})
         self.tools, self.packages, self.uid = set(tools) | {'apt-get'}, set(packages), euid
+
+    def realpath(self, path):
+        return self.links.get(path, path)
 
     def which(self, name):
         return '/usr/bin/' + name if name in self.tools else None
@@ -114,7 +118,9 @@ class HostPlanTests(unittest.TestCase):
         self.assertEqual(problems, [], 'an ID_LIKE=debian system is supported')
 
     def test_existing_installation_is_kept(self):
-        sys_ = FakeSystem(files={install.UNIT: '', install.SYSCTL_FILE: '', '/opt/shearwater/releases/v0.1.0-alpha.14': ''},
+        sys_ = FakeSystem(files={install.UNIT: '', install.SYSCTL_FILE: '',
+                                 '/proc/sys/net/ipv4/ip_forward': '1\n',
+                                 '/opt/shearwater/releases/v0.1.0-alpha.14': ''},
                           packages=set(install.TOOLS) | set(install.RUNTIME))
         _, steps = self.plan(sys_, user=None)
         self.assertEqual(steps['packages']['install'], [])
@@ -123,10 +129,39 @@ class HostPlanTests(unittest.TestCase):
         self.assertTrue(steps['service']['action'].startswith('keep'))
         self.assertTrue(steps['user']['action'].startswith('skip'))
 
+    def test_persisted_sysctl_reapplied_when_forwarding_is_off(self):
+        sys_ = FakeSystem(files={install.SYSCTL_FILE: '', '/proc/sys/net/ipv4/ip_forward': '0\n'})
+        _, steps = self.plan(sys_)
+        self.assertEqual(steps['ipv4-forwarding']['action'], 'apply ' + install.SYSCTL_FILE)
+
     def test_foreign_sw_link_is_a_problem(self):
         sys_ = FakeSystem(files={install.LINK: ''})
         problems, _ = self.plan(sys_)
         self.assertTrue(any(install.LINK in p for p in problems), problems)
+
+    def test_existing_release_sw_link_is_allowed(self):
+        sys_ = FakeSystem(files={install.LINK: ''},
+                          links={install.LINK: install.RELEASES + '/v0.1.0-alpha.13/sw'})
+        problems, _ = self.plan(sys_)
+        self.assertFalse(any(install.LINK in p for p in problems), problems)
+
+    def test_mismatched_archive_and_sums_rejected(self):
+        import contextlib
+        import io
+        import sys
+        old_argv = sys.argv
+        for argv in (['install.py', '--version', 'v0.1.0-alpha.14', '--archive', 'release.tar.gz'],
+                     ['install.py', '--version', 'v0.1.0-alpha.14', '--sums', 'SHA256SUMS']):
+            sys.argv = argv
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as cm:
+                        install.main()
+            finally:
+                sys.argv = old_argv
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn('--archive and --sums must be used together', err.getvalue())
 
     def test_node_names_are_dns_labels(self):
         self.assertEqual(install.node_name('VPS_Seoul.01'), 'vps-seoul-01')

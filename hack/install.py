@@ -157,6 +157,9 @@ class System:
     def exists(self, path):
         return os.path.lexists(path)
 
+    def realpath(self, path):
+        return os.path.realpath(path)
+
     def read(self, path):
         return Path(path).read_text()
 
@@ -187,13 +190,19 @@ def plan_host(sys_, version, user, node):
     steps.append(dict(step='containerd', action='reuse ' + SOCKET if sys_.exists(SOCKET) else 'systemctl enable --now containerd'))
     forwarding = sys_.read('/proc/sys/net/ipv4/ip_forward').strip() if sys_.exists('/proc/sys/net/ipv4/ip_forward') else '0'
     persisted = sys_.exists(SYSCTL_FILE)
+    if persisted and forwarding == '1':
+        fwd_action = 'keep'
+    elif persisted:
+        fwd_action = 'apply ' + SYSCTL_FILE
+    else:
+        fwd_action = 'write ' + SYSCTL_FILE + ' and apply it'
     steps.append(dict(step='ipv4-forwarding',
-                      action='keep' if persisted else 'write ' + SYSCTL_FILE + ' and apply it',
+                      action=fwd_action,
                       current=forwarding, note='host-wide setting needed for Pod networking'))
     destination = RELEASES + '/' + version
     steps.append(dict(step='release', destination=destination, link=LINK,
                       action='keep existing' if sys_.exists(destination) else 'download, verify and extract'))
-    if sys_.exists(LINK) and not os.path.realpath(LINK).startswith(RELEASES + '/'):
+    if sys_.exists(LINK) and not sys_.realpath(LINK).startswith(RELEASES + '/'):
         problems.append(LINK + ' exists and is not a Shearwater release link; remove or rename it first')
     steps.append(dict(step='service', node=node,
                       action='keep the existing unit (update by the documented procedure)' if sys_.exists(UNIT)
@@ -217,17 +226,26 @@ def apply_host(sys_, steps, version, archive, sums, user, node, log):
         time.sleep(1)
     else:
         raise RuntimeError('containerd did not create ' + SOCKET)
-    if by['ipv4-forwarding']['action'] != 'keep':
+    fwd_action = by['ipv4-forwarding']['action']
+    if fwd_action.startswith('write '):
         Path(SYSCTL_FILE).write_text('# Written by the Shearwater installer: Pod networking forwards IPv4.\nnet.ipv4.ip_forward = 1\n')
+    if fwd_action != 'keep':
         sys_.run(['sysctl', '-q', '-p', SYSCTL_FILE])
-    destination = Path(RELEASES) / version
+    releases_dir = Path(RELEASES)
+    releases_dir.parent.mkdir(mode=0o755, exist_ok=True)
+    releases_dir.parent.chmod(0o755)
+    releases_dir.mkdir(mode=0o755, exist_ok=True)
+    releases_dir.chmod(0o755)
+    destination = releases_dir / version
     if not destination.exists():
         extract_verified(archive, destination)
         destination.chmod(0o755)  # other users run client commands such as sw task
     sw = str(destination / 'sw')
-    if os.path.lexists(LINK):
-        os.remove(LINK)  # plan_host allowed only an earlier release link here
-    os.symlink(sw, LINK)
+    tmp_link = os.path.join(os.path.dirname(LINK), f'.{os.path.basename(LINK)}.tmp.{os.getpid()}')
+    if os.path.lexists(tmp_link):
+        os.remove(tmp_link)
+    os.symlink(sw, tmp_link)
+    os.replace(tmp_link, LINK)  # plan_host allowed only an earlier release link here
     if not sys_.exists(UNIT):
         sys_.run([sw, 'service', 'install', '--binary', sw, '--node-name', node])
         sys_.run([sw, 'service', 'start'])
@@ -274,6 +292,8 @@ def main():
     parser.add_argument('--archive', type=Path, help='verified local release archive instead of downloading')
     parser.add_argument('--sums', type=Path, help='SHA256SUMS that lists --archive')
     args = parser.parse_args()
+    if bool(args.archive) != bool(args.sums):
+        parser.error('--archive and --sums must be used together')
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?', args.version):
         parser.error('an exact version is required, not latest or a URL')
     if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'amd64'):
