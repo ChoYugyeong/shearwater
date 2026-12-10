@@ -25,6 +25,12 @@ class InstallerTests(unittest.TestCase):
             with self.subTest(name=extra.name, kind=extra.type), self.assertRaises(ValueError):
                 install.validate_members(self.valid() + [extra])
 
+    def test_release_names_follow_the_cpu(self):
+        self.assertEqual(install.release_arch('x86_64'), 'amd64')
+        self.assertEqual(install.release_arch('aarch64'), 'arm64')
+        self.assertEqual(install.release_arch('arm64'), 'arm64')
+        self.assertIsNone(install.release_arch('riscv64'))
+
     def test_checksum_is_exact_and_unique(self):
         digest = 'a' * 64
         self.assertEqual(install.expected_hash(digest + '  sw\n', 'sw'), digest)

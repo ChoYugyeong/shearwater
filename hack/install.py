@@ -263,9 +263,14 @@ def apply_host(sys_, steps, version, archive, sums, user, node, log):
     return dict(executable=sw, doctor=doctor.stdout.strip().splitlines())
 
 
+def release_arch(machine=None):
+    """The release's name for this CPU (amd64, arm64), or None if there is no build."""
+    return {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(machine or platform.machine())
+
+
 def fetch_release(version, archive, sums):
     """Return a verified archive path: the given local files or a download."""
-    name = f'shearwater-{version}-linux-amd64.tar.gz'
+    name = f'shearwater-{version}-linux-{release_arch()}.tar.gz'
     if archive:
         if archive.name != name or not sums:
             raise ValueError(f'a local archive must be named {name} and come with --sums')
@@ -296,8 +301,8 @@ def main():
         parser.error('--archive and --sums must be used together')
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?', args.version):
         parser.error('an exact version is required, not latest or a URL')
-    if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'amd64'):
-        parser.error('this release installer supports Linux x86_64 (including WSL)')
+    if platform.system() != 'Linux' or release_arch() is None:
+        parser.error('this release installer supports Linux x86_64 and arm64 (including WSL); on macOS use install.sh')
     if args.host:
         if args.destination:
             parser.error('--host always installs under ' + RELEASES)
@@ -324,7 +329,7 @@ def main():
     destination = args.destination or Path.home() / '.local/share/shearwater' / args.version
     if not destination.is_absolute() or destination.exists() or destination.is_symlink():
         parser.error('destination must be an absolute NEW directory')
-    name = f'shearwater-{args.version}-linux-amd64.tar.gz'
+    name = f'shearwater-{args.version}-linux-{release_arch()}.tar.gz'
     base = f'https://github.com/ChoYugyeong/shearwater/releases/download/{args.version}'
     if not args.apply:
         print(json.dumps(dict(applied=False, source=base, destination=str(destination),
