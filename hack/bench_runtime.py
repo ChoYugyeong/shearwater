@@ -638,6 +638,18 @@ class Engine:
             and x.get('status', {}).get('availableReplicas', 0) >= 1
             and x.get('status', {}).get('replicas') == 1 for x in rows)
 
+    def settled(self, urls, version, seconds=30):
+        """The final check after an update. One request can land on a
+        connection that kube-proxy is still moving; a real rollback stays
+        wrong for the whole window."""
+        end = time.monotonic() + seconds
+        while True:
+            if self.http_check(urls, version):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(1)
+
     def wait_apps(self, n, version, timeout=240):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -902,7 +914,8 @@ class Engine:
                 raise RuntimeError('rollout did not finish inside the load window; coverage would be incomplete')
 
         self.collect(folder, 'update', a.update, lambda: self.load(folder, 'update', a.update, urls, update))
-        if not self.http_check(urls, 'v2'):
+        if not self.settled(urls, 'v2'):
+            self.diagnose(f'final-not-v2-{n}.txt', n, 'v2')
             raise RuntimeError('final version is not v2')
         p = self.remove(folder, 'v2')
         (folder / 'cleanup.log').write_text(p.stdout + p.stderr)
