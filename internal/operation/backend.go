@@ -3,6 +3,7 @@ package operation
 import (
 	"context"
 	"net/netip"
+	"time"
 
 	"shearwater/internal/store"
 )
@@ -47,6 +48,10 @@ type Replica struct {
 	ImageID     string
 	IP          string
 	Port        int32
+	// Started is when the instance's container last started, or zero when the
+	// backend does not know. Verify uses it only to tell "not listening yet"
+	// from a failed release.
+	Started time.Time
 }
 
 // Observation is a backend's view of the bound app at one moment.

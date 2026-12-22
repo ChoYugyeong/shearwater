@@ -253,7 +253,7 @@ kubectl describe lease shearwater-app-web -n shop
 
 ## 업데이트 검증 실패 시 자동 복구
 
-작업 생성 시 `--allow=update,recover --auto-recover`를 지정하면, 승인된 업데이트의 첫 확정 검증 실패에 한해 서버가 복구 계획 하나를 미리 승인받은 것으로 처리해. 일반 `recover`와 같은 기준으로 이 작업에서 HTTP 검사를 통과한 마지막 고정 이미지와 당시 검사 조건을 사용해. 준비 중에는 기다리고, 복구할 이미지가 없거나 외부에서 대상이 바뀌었으면 건너뛴 이유를 기록해.
+작업 생성 시 `--allow=update,recover --auto-recover`를 지정하면, 승인된 업데이트의 첫 확정 검증 실패에 한해 서버가 복구 계획 하나를 미리 승인받은 것으로 처리해. 일반 `recover`와 같은 기준으로 이 작업에서 HTTP 검사를 통과한 마지막 고정 이미지와 당시 검사 조건을 사용해. 준비 중에는 기다리고, 시작한 지 30초가 안 된 사본이 아직 연결을 받지 않는 것도 준비 중으로 봐(HTTP 응답이 왔는데 상태 코드나 문구가 다르면 바로 실패야). 복구할 이미지가 없거나 외부에서 대상이 바뀌었으면 건너뛴 이유를 기록해.
 
 `sw task evidence --id=ID`의 `recovery.updateFacts`와 `updateProofID`는 원래 실패를 보존해. `recovery.image`, `state`, `proofID`는 복구 결과야. `auto_recovered`는 복구 이미지가 검증을 통과했다는 뜻이고, `auto_recovery_failed`이면 자동 복구가 멈춰. 클라이언트 연결이 끊겨도 같은 계획 해시의 `continue`로 원장에 기록된 결과를 이어받아.
 

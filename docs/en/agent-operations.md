@@ -185,7 +185,7 @@ Forced release prints the previous holder. An execution already in progress can 
 
 ## Automatic recovery after update verification fails
 
-Create the task with `--allow=update,recover --auto-recover` to pre-authorize one recovery when an approved update first reaches a definitive verification failure. The server uses the same immutable image and checks as manual `recover`, from the last successful HTTP verification in this task. It waits during rollout and records why it skipped recovery if the task has no verified image or the target changed externally.
+Create the task with `--allow=update,recover --auto-recover` to pre-authorize one recovery when an approved update first reaches a definitive verification failure. The server uses the same immutable image and checks as manual `recover`, from the last successful HTTP verification in this task. It waits during rollout, and a replica that started less than 30 seconds ago and does not accept connections yet still counts as rolling out (an HTTP answer with the wrong status or text fails at once). It records why it skipped recovery if the task has no verified image or the target changed externally.
 
 In `sw task evidence --id=ID`, `recovery.updateFacts` and `updateProofID` retain the original failure. The recovery's `image`, `state`, and `proofID` describe its outcome. `auto_recovered` means the recovery image passed verification. `auto_recovery_failed` ends automatic recovery. After a lost connection, continuing the same plan hash resumes the recorded work.
 

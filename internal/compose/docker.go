@@ -31,6 +31,7 @@ type Container struct {
 		Restarting bool   `json:"Restarting"`
 		ExitCode   int    `json:"ExitCode"`
 		Error      string `json:"Error"`
+		StartedAt  string `json:"StartedAt"` // RFC 3339; year 1 when never started
 		Health     *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
