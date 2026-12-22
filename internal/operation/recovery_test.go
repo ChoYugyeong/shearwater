@@ -2,9 +2,11 @@ package operation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"shearwater/internal/apis"
 	"shearwater/internal/objects"
@@ -38,6 +40,87 @@ func updateFixture(f *fixture) string {
 		f.t.Fatal("starting rollout triggered a recovery", r)
 	}
 	return p.Plan
+}
+
+func (f *fixture) started(pod string, at time.Time) {
+	f.t.Helper()
+	f.write(func(tx *store.Tx) error {
+		rec, e := tx.Get(store.Key{Resource: "pods", Namespace: "default", Name: pod})
+		if e != nil {
+			return e
+		}
+		var p apis.Pod
+		if e = json.Unmarshal(rec.Data, &p); e != nil {
+			return e
+		}
+		p.Status.ContainerStatuses[0].State.Running.StartedAt = &apis.Time{Time: at}
+		_, _, e = tx.Update(objects.Put(apis.Lookup("", "v1", "pods"), &p), rec.Rev)
+		return e
+	})
+}
+
+// A replica that runs but has not opened its port yet is not a failed release.
+// The verdict, and with it a pre-authorized recovery, waits for startGrace. An
+// HTTP answer is a verdict at once.
+func TestRefusedConnectionJustAfterStartDoesNotRecover(t *testing.T) {
+	refused := func(_ context.Context, _ string, _ int32, c Check) HTTPProof {
+		return HTTPProof{Path: c.Path, Reason: "connection_failed"}
+	}
+	for _, probe := range []func(context.Context, string, int32, Check) HTTPProof{refused, failedProbe} {
+		f := newFixture(t)
+		enableRecovery(t, f)
+		f.deploy()
+		f.ready("good")
+		f.call(false, Request{Action: "verify"})
+		updateFixture(f)
+		f.removeEndpoints("web-good")
+		f.ready("slow")
+		f.started("web-slow", f.now.Add(-5*time.Second))
+		f.m.Probe = probe
+		r := f.call(false, Request{Action: "verify"})
+		if answered := probe(context.Background(), "", 0, Check{}).Status != 0; answered {
+			if r.Recovery == nil || len(f.stored().Plans) != 3 {
+				t.Fatal("an HTTP 503 answer must be a verdict without waiting", r)
+			}
+			continue
+		}
+		rec := f.stored()
+		if r.State != "not_met" || r.Recovery != nil || len(rec.Plans) != 2 || rec.Plans[1].Verification != "" || rec.LastCheck != nil && rec.LastCheck.Generation == rec.Generation {
+			t.Fatal("a refused connection 5s after start was taken as the verdict", r)
+		}
+		if !strings.Contains(strings.Join(r.Facts, " "), "does not accept connections yet") {
+			t.Fatal("the wait is not explained", r.Facts)
+		}
+		f.now = f.now.Add(startGrace)
+		r = f.call(false, Request{Action: "verify"})
+		if r.Recovery == nil || r.Recovery.UpdateState != "http_failed" || len(f.stored().Plans) != 3 {
+			t.Fatal("a port that never opened must fail and recover after the grace", r)
+		}
+	}
+}
+
+func TestStartGraceIgnoresUnknownAndImplausibleStartTimes(t *testing.T) {
+	at := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	refused := []HTTPProof{{Reason: "connection_failed"}}
+	proof := func(service ...HTTPProof) *Proof {
+		return &Proof{At: at, Pods: []PodProof{{Checks: refused}}, Service: service}
+	}
+	for name, c := range map[string]struct {
+		proof   *Proof
+		started time.Time
+		want    time.Duration
+	}{
+		"just started":           {proof(), at.Add(-10 * time.Second), 20 * time.Second},
+		"clock slightly ahead":   {proof(), at.Add(10 * time.Second), startGrace},
+		"clock far ahead":        {proof(), at.Add(time.Hour), 0},
+		"grace over":             {proof(), at.Add(-startGrace), 0},
+		"unknown start":          {proof(), time.Time{}, 0},
+		"front answered wrongly": {proof(HTTPProof{Status: 200, Reason: "expected_content_missing"}), at.Add(-time.Second), 0},
+	} {
+		if got := startingFor(c.proof, []Replica{{Started: c.started}}); got != c.want {
+			t.Errorf("%s: grace left %s, want %s", name, got, c.want)
+		}
+	}
 }
 
 func TestAutoRecoveryRequiresDelegatedRecovery(t *testing.T) {

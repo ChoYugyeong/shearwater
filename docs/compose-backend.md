@@ -52,7 +52,7 @@ AI 계정은 그 안의 `work.json`으로 `sw mcp --workflow=/srv/sw-handoff/web
 | 적용 | 이미지와 Shearwater 라벨만 담은 override 파일을 `--data-dir/compose/`에 써. 그다음 `docker compose up --detach --no-deps --no-build --pull missing <서비스>`를 실행해. 사용자의 compose 파일은 고치지 않아 |
 | 이중 적용 방지 | 컨테이너의 계획 해시 라벨과 override 파일로 판단해. 응답이 사라져 다시 `continue`해도 같은 계획을 두 번 적용하지 않아 |
 | 상태 읽기 | Docker Engine API를 유닉스 소켓으로 직접 호출해 |
-| 준비 판정 | 실행 중이고, healthcheck가 있으면 `healthy`여야 해. 그리고 원하는 복제본 수와 컨테이너 수가 같아야 해 |
+| 준비 판정 | 실행 중이고, healthcheck가 있으면 `healthy`여야 해. 그리고 원하는 복제본 수와 컨테이너 수가 같아야 해. healthcheck가 없으면 컨테이너가 뜨자마자 준비로 보므로, 시작한 지 30초가 안 된 컨테이너가 연결을 받지 않으면 실패로 확정하지 않고 `not_met`으로 기다려. HTTP 응답이 온 경우(상태 코드나 문구가 다름)는 바로 `http_failed`야 |
 | HTTP 증거 | 컨테이너 IP마다 직접 확인해. 서비스에 노출된 호스트 포트가 있으면 그 포트도 확인해. Docker Desktop에서는 호스트가 컨테이너 IP에 닿지 못해서 `--replica-checks auto`(기본)가 공개한 포트로 대신 확인해. 이때 서비스는 사본이 정확히 하나이고 포트를 공개해야 해. `direct`·`published`로 강제할 수 있어. Linux에서 `published`로 시험했고 실제 Docker Desktop에서는 아직 돌려 보지 못했어 |
 | 실패 처리 | 이미지 pull 실패처럼 컨테이너가 그대로인 실패는 계획을 닫아. 그래서 바로 복구 계획을 세울 수 있어. 컨테이너가 일부 바뀐 실패는 같은 계획을 다시 `continue`해서 마치거나, 운영자가 폐기해 |
 | 손으로 바꾼 경우 | override 없이 `docker compose up`을 다시 하면 라벨이 사라져. 이 작업은 그 상태를 `stale`로 보고하고 목표로 받아들이지 않아 |

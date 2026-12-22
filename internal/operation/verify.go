@@ -165,6 +165,15 @@ func (m *Manager) verify(ctx context.Context, id, token string, admin bool, expe
 			return nil
 		}
 		result = after.result
+		if left := startingFor(&proof, before.obs.Replicas); !passed && left > 0 {
+			// Ready without a health check only means the container runs. A
+			// refused connection this soon is not yet a verdict on the release,
+			// and must not start a pre-authorized recovery of a good image.
+			result.State = "not_met"
+			result.Facts = append(result.Facts, "a replica started less than "+startGrace.String()+" ago and does not accept connections yet; the HTTP result is not final for another "+left.Round(time.Second).String())
+			attachRecovery(after.record, &result)
+			return nil
+		}
 		result.State = "http_failed"
 		result.HTTP = map[string]any{"state": "failed", "scope": scope}
 		result.ProofID = digest(proof)
@@ -249,6 +258,43 @@ func (m *Manager) recordVerification(tx *store.Tx, s *snapshot, result *Result, 
 	var err error
 	result.Lease, err = m.refreshLease(tx, s.record)
 	return err
+}
+
+// startGrace is how long after its container started a replica may still be
+// opening its port. It equals the default Kubernetes readiness tolerance of
+// three failures ten seconds apart.
+const startGrace = 30 * time.Second
+
+// startingFor returns how much of startGrace is left when the only failures in
+// a proof are connections that were refused or timed out and the newest
+// replica started within startGrace. An HTTP answer of any kind is a verdict
+// and gets no grace. Neither does a replica with an unknown start time, or one
+// whose start lies further in the future than the grace itself: a node clock
+// that far ahead must not postpone the verdict indefinitely.
+func startingFor(p *Proof, replicas []Replica) time.Duration {
+	checks := slices.Clone(p.Service)
+	for _, pod := range p.Pods {
+		checks = append(checks, pod.Checks...)
+	}
+	for _, c := range checks {
+		if !c.Passed && c.Reason != "connection_failed" {
+			return 0
+		}
+	}
+	var newest time.Time
+	for _, rep := range replicas {
+		if rep.Started.IsZero() {
+			return 0
+		}
+		if rep.Started.After(newest) {
+			newest = rep.Started
+		}
+	}
+	age := p.At.Sub(newest)
+	if newest.IsZero() || age <= -startGrace || age >= startGrace {
+		return 0
+	}
+	return startGrace - max(age, 0)
 }
 
 // reasonText turns a probe reason code into words a person or model can act on.

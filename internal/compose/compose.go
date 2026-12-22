@@ -465,11 +465,36 @@ func (b *Backend) override(r operation.Record, p operation.Plan, generation int6
 	}}}
 	data, _ := json.MarshalIndent(doc, "", "  ")
 	path := b.overridePath(r)
+	return path, writeDurable(path, append(data, '\n'))
+}
+
+// writeDurable replaces path and syncs the file and its directory first. The
+// override file is how a later attempt knows `up` may already have removed
+// containers, so it must not be lost in a power failure that `up` survived.
+func writeDurable(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return "", err
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
 	}
-	return path, os.Rename(tmp, path)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// Not every file system can sync a directory; the rename itself succeeded.
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // Execute applies a plan with `docker compose up`. The plan hash label makes it
@@ -640,12 +665,20 @@ func (b *Backend) Observe(_ *store.Tx, r operation.Record) (operation.Observatio
 			return o, err
 		}
 		rep := operation.Replica{UID: c.ID, ContainerID: c.ID, ImageID: imageID, IP: ip, Port: r.Route.Port.TargetPort.Int}
+		if at, err := time.Parse(time.RFC3339Nano, c.State.StartedAt); err == nil && at.Year() > 1 {
+			rep.Started = at
+		}
 		if b.ViaPublished {
 			// The only container is the one answering on the published port.
 			rep.IP, rep.Port = r.Route.IP, r.Route.Port.Port
 		}
 		ready = append(ready, rep)
-		identities = append(identities, []any{rep.UID, rep.IP, rep.ImageID, rep.Port})
+		// Docker restarts a crashed container under the same ID. Its start
+		// time pins this run, so a restart during the checks voids the proof.
+		identities = append(identities, []any{rep.UID, rep.IP, rep.ImageID, rep.Port, c.State.StartedAt})
+		if c.RestartCount > 0 {
+			o.Facts = append(o.Facts, fmt.Sprintf("container %s was restarted %d time(s) by Docker since it was created", strings.TrimPrefix(c.Name, "/"), c.RestartCount))
+		}
 	}
 	o.Facts = append(o.Facts, fmt.Sprintf("goal generation=%d; ready containers=%d/%d; containers present=%d", r.Generation, len(ready), want, len(st.containers)))
 	if int32(len(ready)) != want || len(st.containers) != len(ready) {
