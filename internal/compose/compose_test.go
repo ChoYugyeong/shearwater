@@ -356,6 +356,48 @@ func TestStartingContainersAreNotReady(t *testing.T) {
 	}
 }
 
+// Without a healthcheck a container counts as ready the moment it runs. A
+// refused connection right after that is not yet a failed release.
+func TestRefusedConnectionRightAfterStartWaitsBeforeFailing(t *testing.T) {
+	h := newHost(t)
+	h.add(pinnedV1, nil)
+	x := newHarness(t, h, operation.Spec{Port: 80, Allow: []string{"update"}})
+	h.conts[0].State.StartedAt = x.now.Add(-2 * time.Second).Format(time.RFC3339Nano)
+	x.m.Probe = func(_ context.Context, _ string, _ int32, c operation.Check) operation.HTTPProof {
+		return operation.HTTPProof{Path: c.Path, Reason: "connection_failed"}
+	}
+	if v := x.call(false, operation.Request{Action: "verify"}); v.State != "not_met" || x.stored().LastCheck != nil {
+		t.Fatal("a container still opening its port was reported as failed", v)
+	}
+	x.now = x.now.Add(time.Minute)
+	if v := x.call(false, operation.Request{Action: "verify"}); v.State != "http_failed" {
+		t.Fatal("a port that never opened must fail once the start grace is over", v)
+	}
+}
+
+// A crashed container that Docker restarts keeps its ID. An answer from the
+// run before the crash must not prove the run after it.
+func TestRestartDuringChecksVoidsTheProof(t *testing.T) {
+	h := newHost(t)
+	h.add(pinnedV1, nil)
+	x := newHarness(t, h, operation.Spec{Port: 80, Allow: []string{"update"}})
+	h.conts[0].State.StartedAt = x.now.Add(-time.Hour).Format(time.RFC3339Nano)
+	pass := x.m.Probe
+	x.m.Probe = func(ctx context.Context, ip string, port int32, c operation.Check) operation.HTTPProof {
+		h.conts[0].State.StartedAt = x.now.Format(time.RFC3339Nano)
+		h.conts[0].RestartCount = 1
+		return pass(ctx, ip, port, c)
+	}
+	if v := x.call(false, operation.Request{Action: "verify"}); v.State != "stale" || x.stored().LastGood != nil {
+		t.Fatal("a container that restarted during the checks was verified", v)
+	}
+	x.m.Probe = pass
+	v := x.call(false, operation.Request{Action: "verify"})
+	if v.State != "healthy" || !strings.Contains(strings.Join(v.Facts, "\n"), "was restarted 1 time(s) by Docker") {
+		t.Fatal("the restart is not reported with the later proof", v)
+	}
+}
+
 func TestRouteRules(t *testing.T) {
 	b := &Backend{Project: "shop"}
 	s := service{Ports: []port{{Target: 80, Published: "18080", HostIP: "0.0.0.0"}, {Target: 9090}}}

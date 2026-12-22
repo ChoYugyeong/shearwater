@@ -303,7 +303,11 @@ func (Engine) Observe(tx *store.Tx, r Record) (Observation, error) {
 	for _, p := range pods {
 		cs := p.Status.ContainerStatuses[0]
 		identities = append(identities, []any{p.Metadata.UID, p.Status.PodIP, cs.ContainerID, cs.ImageID, ports[p.Metadata.UID]})
-		o.Replicas = append(o.Replicas, Replica{UID: p.Metadata.UID, ContainerID: cs.ContainerID, ImageID: cs.ImageID, IP: p.Status.PodIP, Port: ports[p.Metadata.UID]})
+		rep := Replica{UID: p.Metadata.UID, ContainerID: cs.ContainerID, ImageID: cs.ImageID, IP: p.Status.PodIP, Port: ports[p.Metadata.UID]}
+		if cs.State.Running != nil && cs.State.Running.StartedAt != nil {
+			rep.Started = cs.State.Running.StartedAt.Time
+		}
+		o.Replicas = append(o.Replicas, rep)
 	}
 	o.Fingerprint = digest([]any{r.UID, r.Generation, d.Spec, r.Route, r.GoalChecks, identities})
 	o.Image = d.Spec.Template.Spec.Containers[0].Image

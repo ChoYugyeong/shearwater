@@ -132,11 +132,31 @@ func LoadAccountKey(path string) (*ecdsa.PrivateKey, error) {
 }
 
 func writePrivate(path string, data []byte) error {
+	// Sync before the rename: a lost ACME account key or a truncated
+	// certificate after a power failure costs a new order against rate limits.
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// Not every file system can sync a directory; the rename itself succeeded.
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // GetCertificate serves TLS handshakes. An unknown or not yet certified host
